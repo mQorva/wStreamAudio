@@ -19,10 +19,13 @@ function Invoke-WingetInstall {
     return $LASTEXITCODE -eq 0
 }
 
-function Get-WindowsAppRuntime18X64 {
-    return Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.1.8" -ErrorAction SilentlyContinue |
-        Where-Object { $_.Architecture -eq "X64" } |
-        Sort-Object Version -Descending |
+# Windows App SDK 2.6 braucht die Windows App Runtime 2 in Version 2.6 oder neuer.
+$MinWindowsAppRuntime = [version]"2.6.0.0"
+
+function Get-WindowsAppRuntime2X64 {
+    return Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.2" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Architecture -eq "X64" -and [version]$_.Version -ge $MinWindowsAppRuntime } |
+        Sort-Object { [version]$_.Version } -Descending |
         Select-Object -First 1
 }
 
@@ -60,10 +63,11 @@ function Install-DotNetDesktopRuntimeFromMicrosoft {
     Remove-Item -Path $temp -Force -ErrorAction SilentlyContinue
 }
 
-function Install-WindowsAppRuntime18FromMicrosoft {
-    $url = "https://aka.ms/windowsappsdk/1.8/1.8.260209005/windowsappruntimeinstall-x64.exe"
-    $temp = Join-Path ([System.IO.Path]::GetTempPath()) "windowsappruntimeinstall-1.8-x64.exe"
-    Write-Host "Lade Windows App Runtime 1.8 (x64): $url"
+function Install-WindowsAppRuntime2FromMicrosoft {
+    # winget führt nur ältere 2.x-Fassungen; daher direkt die aktuelle 2.6 von Microsoft laden.
+    $url = "https://aka.ms/windowsappsdk/2.6/latest/windowsappruntimeinstall-x64.exe"
+    $temp = Join-Path ([System.IO.Path]::GetTempPath()) "windowsappruntimeinstall-2.6-x64.exe"
+    Write-Host "Lade Windows App Runtime 2.6 (x64): $url"
     Invoke-WebRequest -Uri $url -OutFile $temp -UseBasicParsing
     Write-Host "Starte Windows-App-Runtime-Installer (UAC möglich, still: --quiet --force) ..."
     $p = Start-Process -FilePath $temp -ArgumentList @("--quiet", "--force") -PassThru -Wait -Verb RunAs
@@ -77,17 +81,14 @@ function Refresh-PathEnv {
     $env:Path = "$machine;$userPath"
 }
 
-function Ensure-WindowsAppRuntime18 {
-    if ($null -ne (Get-WindowsAppRuntime18X64)) { return }
-    Write-Host "Windows App Runtime 1.8 (x64) fehlt - Installation wird versucht."
-    if (-not (Invoke-WingetInstall -PackageId "Microsoft.WindowsAppRuntime.1.8")) {
-        Write-Host "winget nicht verfügbar oder fehlgeschlagen - versuche direkten Download (Microsoft, x64)."
-        Install-WindowsAppRuntime18FromMicrosoft
-    }
+function Ensure-WindowsAppRuntime2 {
+    if ($null -ne (Get-WindowsAppRuntime2X64)) { return }
+    Write-Host "Windows App Runtime 2.6 (x64) fehlt - Installation wird versucht."
+    Install-WindowsAppRuntime2FromMicrosoft
     Refresh-PathEnv
     Start-Sleep -Seconds 2
-    if ($null -eq (Get-WindowsAppRuntime18X64)) {
-        throw "Windows App Runtime 1.8 x64 nach Installation weiterhin nicht gefunden. Bitte PC neu starten und Install.ps1 erneut ausführen."
+    if ($null -eq (Get-WindowsAppRuntime2X64)) {
+        throw "Windows App Runtime 2.6 x64 nach Installation weiterhin nicht gefunden. Bitte PC neu starten und Install.ps1 erneut ausführen."
     }
 }
 
@@ -144,12 +145,12 @@ $exe = Join-Path $target "wStreamAudio.exe"
 $sourceExe = Join-Path $payloadDir "wStreamAudio.exe"
 
 if (-not $SkipPrerequisites) {
-    Ensure-WindowsAppRuntime18
+    Ensure-WindowsAppRuntime2
     Ensure-DotNetWindowsDesktopRuntime10 -PreferredVersion $DotNetDesktopRuntimeVersion
 }
 else {
-    if ($null -eq (Get-WindowsAppRuntime18X64)) {
-        throw "Windows App Runtime 1.8 x64 wurde nicht gefunden. Ohne -SkipPrerequisites installiert Install.ps1 sie automatisch."
+    if ($null -eq (Get-WindowsAppRuntime2X64)) {
+        throw "Windows App Runtime 2.6 x64 wurde nicht gefunden. Ohne -SkipPrerequisites installiert Install.ps1 sie automatisch."
     }
     if (-not (Test-DotNetWindowsDesktopRuntime10)) {
         throw ".NET Windows Desktop Runtime 10.x wurde nicht gefunden."

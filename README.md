@@ -23,7 +23,7 @@ Das Setup installiert wStreamAudio für den aktuellen Benutzer unter
 bei Bedarf nachinstalliert:
 
 - .NET Windows Desktop Runtime 10.x
-- Windows App Runtime 1.8 x64
+- Windows App Runtime 2.6 x64
 
 Für ein Update wird einfach das Setup einer neueren Version ausgeführt. Eine
 laufende wStreamAudio-Instanz wird dabei beendet. Einstellungen und Logs unter

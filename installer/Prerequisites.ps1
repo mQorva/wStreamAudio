@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$DotNetDesktopRuntimeVersion = "10.0.7"
 )
 
@@ -19,10 +19,13 @@ function Invoke-WingetInstall {
     return $LASTEXITCODE -eq 0
 }
 
-function Get-WindowsAppRuntime18X64 {
-    return Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.1.8" -ErrorAction SilentlyContinue |
-        Where-Object { $_.Architecture -eq "X64" } |
-        Sort-Object Version -Descending |
+# Windows App SDK 2.6 braucht die Windows App Runtime 2 in Version 2.6 oder neuer.
+$MinWindowsAppRuntime = [version]"2.6.0.0"
+
+function Get-WindowsAppRuntime2X64 {
+    return Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.2" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Architecture -eq "X64" -and [version]$_.Version -ge $MinWindowsAppRuntime } |
+        Sort-Object { [version]$_.Version } -Descending |
         Select-Object -First 1
 }
 
@@ -67,9 +70,10 @@ function Install-DotNetDesktopRuntimeFromMicrosoft {
     }
 }
 
-function Install-WindowsAppRuntime18FromMicrosoft {
-    $url = "https://aka.ms/windowsappsdk/1.8/1.8.260209005/windowsappruntimeinstall-x64.exe"
-    $temp = Join-Path ([System.IO.Path]::GetTempPath()) "windowsappruntimeinstall-1.8-x64.exe"
+function Install-WindowsAppRuntime2FromMicrosoft {
+    # winget führt nur ältere 2.x-Fassungen; daher direkt die aktuelle 2.6 von Microsoft laden.
+    $url = "https://aka.ms/windowsappsdk/2.6/latest/windowsappruntimeinstall-x64.exe"
+    $temp = Join-Path ([System.IO.Path]::GetTempPath()) "windowsappruntimeinstall-2.6-x64.exe"
     Invoke-WebRequest -Uri $url -OutFile $temp -UseBasicParsing
     $process = Start-Process -FilePath $temp -ArgumentList @("--quiet", "--force") -PassThru -Wait -Verb RunAs
     Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
@@ -85,10 +89,8 @@ function Refresh-PathEnv {
     $env:Path = "$machine;$userPath"
 }
 
-if ($null -eq (Get-WindowsAppRuntime18X64)) {
-    if (-not (Invoke-WingetInstall -PackageId "Microsoft.WindowsAppRuntime.1.8")) {
-        Install-WindowsAppRuntime18FromMicrosoft
-    }
+if ($null -eq (Get-WindowsAppRuntime2X64)) {
+    Install-WindowsAppRuntime2FromMicrosoft
 }
 
 if (-not (Test-DotNetWindowsDesktopRuntime10)) {
@@ -99,8 +101,8 @@ if (-not (Test-DotNetWindowsDesktopRuntime10)) {
 
 Refresh-PathEnv
 
-if ($null -eq (Get-WindowsAppRuntime18X64)) {
-    throw "Windows App Runtime 1.8 x64 wurde nach der Installation nicht gefunden."
+if ($null -eq (Get-WindowsAppRuntime2X64)) {
+    throw "Windows App Runtime 2.6 x64 wurde nach der Installation nicht gefunden."
 }
 
 if (-not (Test-DotNetWindowsDesktopRuntime10)) {

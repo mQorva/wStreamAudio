@@ -10,7 +10,7 @@
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.7" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.7" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.7" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260416003" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.4" />
     <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.2.250402" />
   </ItemGroup>
 
@@ -37,7 +37,7 @@
     <!-- Version/AssemblyVersion/FileVersion stammen aus Directory.Build.props ($(AppVersion)). -->
 
     <!-- Framework-dependent Deployment: nutzt System-.NET-10-Desktop-Runtime und
-         WindowsAppRuntime 1.8 (am Zielrechner mit Install.ps1 sicherstellen).
+         Windows App Runtime 2.6 (am Zielrechner mit Install.ps1 sicherstellen).
          Self-Contained ist mit WinUI 3 erfahrungsgemäß instabil. -->
     <SelfContained>false</SelfContained>
 
