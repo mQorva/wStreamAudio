@@ -15,6 +15,8 @@ public sealed class GeneralSettings : INotifyPropertyChanged
     private bool _autoActivateNewDevices = true;
     private AppTheme _theme = AppTheme.System;
     private string _languageCode = "de";
+    private Updates.UpdateInstallMode _updateMode = Updates.UpdateInstallMode.Start;
+    private TimeSpan _updateTime = Updates.UpdateSchedule.DefaultTime;
 
     public bool Autostart { get => _autostart; set => Set(ref _autostart, value); }
     public bool LaunchMinimizedToTray { get => _launchMinimizedToTray; set => Set(ref _launchMinimizedToTray, value); }
@@ -26,6 +28,9 @@ public sealed class GeneralSettings : INotifyPropertyChanged
     public bool AutoActivateNewDevices { get => _autoActivateNewDevices; set => Set(ref _autoActivateNewDevices, value); }
     public AppTheme Theme { get => _theme; set => Set(ref _theme, value); }
     public string LanguageCode { get => _languageCode; set => Set(ref _languageCode, value); }
+    /// <summary>Wann ein geladenes Update installiert wird. <see cref="UpdateTime"/> gilt nur bei fester Zeit.</summary>
+    public Updates.UpdateInstallMode UpdateMode { get => _updateMode; set => Set(ref _updateMode, value); }
+    public TimeSpan UpdateTime { get => _updateTime; set => Set(ref _updateTime, value); }
 
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)

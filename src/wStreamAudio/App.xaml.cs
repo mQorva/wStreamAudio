@@ -3,7 +3,9 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using wStreamAudio.Core.Abstractions;
 using wStreamAudio.Core.Settings;
+using wStreamAudio.Core.Updates;
 using wStreamAudio.Infrastructure.Logging;
+using wStreamAudio.Infrastructure.Updates;
 using wStreamAudio.Services;
 using wStreamAudio.Tray;
 using wStreamAudio.Views;
@@ -17,6 +19,14 @@ public sealed partial class App : Application
     private TrayIconController? _tray;
     private QuickPopupWindow? _popup;
     private SettingsWindow? _settingsWindow;
+    private DispatcherQueueTimer? _updateTimer;
+    /// <summary>Wiedergabe wird beim Start noch fortgesetzt; ein Update davor darf diesen Wunsch nicht löschen.</summary>
+    private bool _resumePending;
+
+    /// <summary>So lange wartet das Fortsetzen der Wiedergabe höchstens auf ein Update beim Programmstart.</summary>
+    private static readonly TimeSpan StartupUpdateWait = TimeSpan.FromSeconds(10);
+
+    public AppUpdater? Updater { get; private set; }
 
     /// <summary>Wird von Picker-/Dialog-Code in den Settings-Pages benötigt, um an das Owner-HWND zu kommen.</summary>
     public Window? CurrentSettingsWindow => _settingsWindow;
@@ -33,6 +43,7 @@ public sealed partial class App : Application
         ThemeService.ApplyTo(_popup, theme);
     }
     private DispatcherQueue? _uiQueue;
+    private bool _shuttingDown;
 
     public IServiceProvider Services => _services ?? throw new InvalidOperationException("DI noch nicht initialisiert.");
     public DispatcherQueue UiQueue => _uiQueue ?? throw new InvalidOperationException("UI-Dispatcher noch nicht verfügbar.");
@@ -106,11 +117,14 @@ public sealed partial class App : Application
             // TaskbarIcon ist ein FrameworkElement und MUSS auf dem UI-Thread konstruiert werden.
             // Durch die vorherigen ConfigureAwait(false) sind wir aktuell auf einem Threadpool-Thread —
             // also zurück auf den UI-Dispatcher.
+            _resumePending = model.General.ResumePlaybackOnStart && model.WasStreamingAtExit;
+            var startupUpdate = Task.CompletedTask;
             var tcs = new TaskCompletionSource();
             _uiQueue!.TryEnqueue(() =>
             {
                 try
                 {
+                    Updater = CreateUpdater(profile, settings);
                     _tray = ActivatorUtilities.CreateInstance<TrayIconController>(_services!);
                     AppLogger.WriteMessage("OnLaunched: tray erstellt");
 
@@ -125,6 +139,12 @@ public sealed partial class App : Application
                     {
                         _ = ShowQuickPopupAsync();
                     }
+
+                    _updateTimer = _uiQueue.CreateTimer();
+                    _updateTimer.Interval = TimeSpan.FromSeconds(30);
+                    _updateTimer.Tick += async (_, _) => await Updater.TickAsync();
+                    _updateTimer.Start();
+                    startupUpdate = Updater.TickAsync(first: true);
                 }
                 catch (Exception ex) { AppLogger.Write(ex); }
                 finally { tcs.TrySetResult(); }
@@ -135,13 +155,17 @@ public sealed partial class App : Application
             // WICHTIG: Auf dem UI-Thread starten, nicht via Task.Run. Sonst läuft die
             // WASAPI/COM-Initialisierung im MTA, später eingehende Stop/Start-Aufrufe vom
             // UI-Thread (STA) kollidieren am IMMDevice (E_NOINTERFACE auf IPropertyStore).
-            if (model.General.ResumePlaybackOnStart && model.WasStreamingAtExit)
+            if (_resumePending)
             {
+                // Ein Update beim Programmstart soll vor der Wiedergabe laufen, nicht mitten hinein.
+                if (model.General.UpdateMode == UpdateInstallMode.Start)
+                    await Task.WhenAny(startupUpdate, Task.Delay(StartupUpdateWait)).ConfigureAwait(false);
                 AppLogger.WriteMessage("OnLaunched: resume — Stream war beim letzten Beenden aktiv");
                 _uiQueue!.TryEnqueue(() =>
                 {
-                    var pipeline = _services.GetService<Services.StreamPipelineCoordinator>();
-                    if (pipeline is null) return;
+                    var pipeline = _services?.GetService<Services.StreamPipelineCoordinator>();
+                    if (pipeline is null || _shuttingDown) return;
+                    _resumePending = false;
                     _ = pipeline.StartAsync().ContinueWith(
                         t => { if (t.Exception is not null) AppLogger.Write(t.Exception); },
                         TaskScheduler.Default);
@@ -155,6 +179,19 @@ public sealed partial class App : Application
             RequestExitOnUiThread();
         }
     }
+
+    private AppUpdater CreateUpdater(IAppProfile profile, ISettingsService settings) => new(new AppUpdaterOptions
+    {
+        DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), profile.DataFolderName),
+        InstalledVersion = typeof(App).Assembly.GetName().Version!,
+        Schedule = () => new UpdateSchedule(settings.Current.General.UpdateMode, UpdateSchedule.NormalizeTime(settings.Current.General.UpdateTime)),
+        IsIdle = () => _services?.GetService<StreamPipelineCoordinator>()?.IsStreaming != true,
+        Exit = async () =>
+        {
+            await ShutdownAsync().ConfigureAwait(false);
+            RequestExitOnUiThread();
+        }
+    });
 
     public void RequestExitOnUiThread()
     {
@@ -294,6 +331,9 @@ public sealed partial class App : Application
 
     public async Task ShutdownAsync()
     {
+        _shuttingDown = true;
+        _updateTimer?.Stop();
+        Updater?.Stop();
         try
         {
             // Fenster MÜSSEN auf dem UI-Thread geschlossen werden — sonst wirft Close()
@@ -309,7 +349,7 @@ public sealed partial class App : Application
                 // Stop auf false geflippt). Wird beim nächsten Start für "Wiedergabe fortsetzen" gelesen.
                 if (settings is not null)
                 {
-                    try { settings.Current.WasStreamingAtExit = pipeline?.IsStreaming == true; }
+                    try { settings.Current.WasStreamingAtExit = _resumePending || pipeline?.IsStreaming == true; }
                     catch { /* nicht-kritisch */ }
                 }
                 if (pipeline is not null) await pipeline.DisposeAsync().ConfigureAwait(false);

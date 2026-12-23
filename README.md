@@ -25,9 +25,12 @@ bei Bedarf nachinstalliert:
 - .NET Windows Desktop Runtime 10.x
 - Windows App Runtime 2.6 x64
 
-Für ein Update wird einfach das Setup einer neueren Version ausgeführt. Eine
-laufende wStreamAudio-Instanz wird dabei beendet. Einstellungen und Logs unter
-`%LOCALAPPDATA%\wStreamAudio` bleiben erhalten.
+Danach hält sich wStreamAudio selbst aktuell: Die App prüft beim Start und alle
+sechs Stunden den signierten Update-Feed auf `www.mqorva.de` und lädt neue
+Versionen im Hintergrund. Unter **Allgemein** ist wählbar, ob beim Programmstart
+(Standard), zu einer festen Uhrzeit oder von Hand installiert wird. Solange
+ein Stream läuft, wartet die automatische Installation.
+Einstellungen und Logs unter `%LOCALwStreamAudioDATA%\wStreamAudio` bleiben erhalten.
 
 > **Windows-Sicherheitshinweis:** Die derzeit veröffentlichten Setup-Dateien
 > sind noch nicht digital signiert. Windows kann deshalb eine
@@ -141,6 +144,17 @@ wird nicht auf einen anderen Commit verschoben. Für jede veröffentlichte
 Version muss daher ein eigener, zur Versionsnummer passender Commit vorhanden
 sein.
 
+Danach das Setup für die automatischen Updates auf `www.mqorva.de` bereitstellen
+(benötigt das Repository `mQorva` im selben Elternordner):
+
+```powershell
+..\mQorva\scripts\Publish-DesktopRelease.ps1 -Product wstreamaudio
+```
+
+Alternativ baut und veröffentlicht `.\Build.ps1 -PublishWebsite` in einem Schritt.
+Eine veröffentlichte Version ist unveränderlich; für jede Änderung zuerst die
+Version erhöhen.
+
 ## Lokale Daten und Datenschutz
 
 - Einstellungen: `%LOCALAPPDATA%\wStreamAudio\settings.json`
@@ -148,7 +162,8 @@ sein.
 
 Während der Wiedergabe werden Audio- und Steuerdaten nur im lokalen Netzwerk
 an die konfigurierten beziehungsweise gefundenen Geräte übertragen. Die App
-sendet keine Nutzungs- oder Audiodaten an einen Cloud-Dienst. Setup und
+sendet keine Nutzungs- oder Audiodaten an einen Cloud-Dienst. Für Updates ruft
+sie Versionsinformationen und Setup-Dateien von `www.mqorva.de` ab. Setup und
 PowerShell-Installation können Microsoft-Dienste kontaktieren, um fehlende
 Runtimes herunterzuladen.
 

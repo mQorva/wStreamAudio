@@ -4,10 +4,16 @@ param(
     [ValidateSet("x64", "x86", "arm64")]
     [string]$Platform = "x64",
     [switch]$SkipInstaller,
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$PublishWebsite,
+    [string]$ReleaseNotes = ""
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($PublishWebsite -and ($SkipInstaller -or $Configuration -ne "Release" -or $Platform -ne "x64")) {
+    throw "Die Veröffentlichung benötigt einen Release-Build für x64 mit Installer."
+}
 
 $repoRoot = $PSScriptRoot
 $project = Join-Path $repoRoot "src\wStreamAudio\wStreamAudio.csproj"
@@ -94,6 +100,7 @@ if (-not (Test-Path -LiteralPath $exe)) {
 
 $appVersion = Get-AppVersion
 $iscc = Get-InnoSetupCompiler
+if ($PublishWebsite -and $null -eq $iscc) { throw "Inno Setup 6 nicht gefunden (winget install JRSoftware.InnoSetup)." }
 if (-not $SkipInstaller -and $Configuration -eq "Release" -and $Platform -eq "x64" -and $null -ne $iscc) {
     New-Item -ItemType Directory -Force -Path $installerOutputDir | Out-Null
 
@@ -125,4 +132,10 @@ if (Test-Path -LiteralPath $installerOutputDir) {
         Write-Host "Setup-Installer:"
         Write-Host "  $setup"
     }
+}
+
+if ($PublishWebsite) {
+    $publisher = Join-Path (Split-Path -Parent $repoRoot) "mQorva\scripts\Publish-DesktopRelease.ps1"
+    if (-not (Test-Path -LiteralPath $publisher)) { throw "mQorva-Veröffentlichungsskript fehlt: $publisher" }
+    & $publisher -Product wstreamaudio -InstallerPath (Join-Path $installerOutputDir "wStreamAudio-Setup-$appVersion.exe") -ReleaseNotes $ReleaseNotes
 }

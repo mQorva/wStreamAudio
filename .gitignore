@@ -25,3 +25,6 @@ logs/
 
 # Plan-Workdir / lokale Notizen
 .claude/
+
+# Arbeitsdateien der Agenten-Hooks
+.tmp/

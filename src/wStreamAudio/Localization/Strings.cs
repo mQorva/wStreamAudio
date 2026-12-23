@@ -76,6 +76,32 @@ public static class Strings
     public static string GenLanguageDe => De ? "Deutsch" : "German";
     public static string GenLanguageEn => De ? "Englisch" : "English";
 
+    // ===== Updates (Seite Allgemein) =====
+    public static string UpdTitle => De ? "Updates" : "Updates";
+    public static string UpdInstalled(string version, string status) => De ? $"Installierte Version: {version}\n{status}" : $"Installed version: {version}\n{status}";
+    public static string UpdNotInstalled => De ? "Updates sind nur in der installierten Version verfügbar." : "Updates are only available in the installed version.";
+    public static string UpdStatus => De ? "Update-Status" : "Update status";
+    public static string UpdCheck => De ? "nach neuer Version suchen" : "Check for updates";
+    public static string UpdInstall => De ? "Update installieren" : "Install update";
+    public static string UpdMode => De ? "Installation" : "Installation";
+    public static string UpdModeManual => De ? "manuell" : "Manual";
+    public static string UpdModeStart => De ? "beim Programmstart" : "At app start";
+    public static string UpdModeTime => De ? "zu einer festen Zeit" : "At a fixed time";
+    public static string UpdTime => De ? "Uhrzeit" : "Time";
+    public static string UpdConfirmTitle => De ? "Update jetzt installieren?" : "Install update now?";
+    public static string UpdConfirmBody => De ? "wStreamAudio wird dafür beendet und danach wieder gestartet. Ein laufender Stream wird unterbrochen." : "wStreamAudio closes and restarts after the installation. A running stream is interrupted.";
+    public static string UpdStatusNotChecked => De ? "noch nicht geprüft" : "Not checked yet";
+    public static string UpdStatusChecking => De ? "wird geprüft …" : "Checking …";
+    public static string UpdStatusDownloading(string version, int percent) => De ? $"Version {version} wird heruntergeladen … {percent} %" : $"Downloading version {version} … {percent}%";
+    public static string UpdStatusCurrent => De ? "auf dem neuesten Stand" : "Up to date";
+    public static string UpdStatusReady(string version) => De ? $"Version {version} bereit zur Installation" : $"Version {version} is ready to install";
+    public static string UpdStatusInstalling(string version) => De ? $"Version {version} wird installiert …" : $"Installing version {version} …";
+    public static string UpdStatusInstallFailed(string version) => De ? $"Version {version} konnte nicht installiert werden. Bitte erneut versuchen." : $"Version {version} could not be installed. Please try again.";
+    public static string UpdStatusNotPublished => De ? "noch kein Update veröffentlicht" : "No update published yet";
+    public static string UpdStatusUnreachable => De ? "Update-Server nicht erreichbar" : "Update server not reachable";
+    public static string UpdStatusRejected => De ? "Das Update konnte nicht bestätigt werden. Bitte erneut suchen." : "The update could not be verified. Please check again.";
+    public static string UpdStatusFailed => De ? "Das Update ist fehlgeschlagen. Bitte erneut versuchen." : "The update failed. Please try again.";
+
     // ===== Streaming page =====
     public static string StreamUrlHeader => De ? "Stream-URL (so erreicht LMS uns)" : "Stream URL (how LMS reaches us)";
     public static string StreamUrlDesc => De

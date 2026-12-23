@@ -48,6 +48,24 @@
                     <ComboBoxItem x:Name="LangEnItem" Tag="en" />
                 </ComboBox>
             </tk:SettingsCard>
+            <TextBlock x:Name="UpdateTitle" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,18,0,4" />
+            <tk:SettingsCard x:Name="UpdateStatusCard">
+                <StackPanel Spacing="8">
+                    <Button x:Name="CheckUpdateButton" HorizontalAlignment="Stretch" Click="CheckUpdate_Click" />
+                    <Button x:Name="InstallUpdateButton" HorizontalAlignment="Stretch" Click="InstallUpdate_Click" Visibility="Collapsed" />
+                </StackPanel>
+            </tk:SettingsCard>
+            <tk:SettingsCard x:Name="UpdateModeCard">
+                <!-- Reihenfolge wie UpdateInstallMode -->
+                <ComboBox x:Name="UpdateModeBox" SelectionChanged="UpdateModeBox_SelectionChanged">
+                    <ComboBoxItem x:Name="UpdateManualItem" />
+                    <ComboBoxItem x:Name="UpdateStartItem" />
+                    <ComboBoxItem x:Name="UpdateTimeItem" />
+                </ComboBox>
+            </tk:SettingsCard>
+            <tk:SettingsCard x:Name="UpdateTimeCard" Visibility="Collapsed">
+                <TimePicker x:Name="UpdateTimePicker" ClockIdentifier="24HourClock" TimeChanged="UpdateTimePicker_TimeChanged" />
+            </tk:SettingsCard>
         </StackPanel>
     </ScrollViewer>
 </Page>
