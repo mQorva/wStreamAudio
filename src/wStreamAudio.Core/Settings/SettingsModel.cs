@@ -43,11 +43,9 @@ public sealed class GeneralSettings : INotifyPropertyChanged
 
 public sealed class LmsServerSettings : INotifyPropertyChanged
 {
-    private bool _autoDiscover = true;
     private string _host = "lms.local";
     private int _port = Defaults.LmsHttpPort;
 
-    public bool AutoDiscover { get => _autoDiscover; set => Set(ref _autoDiscover, value); }
     public string Host { get => _host; set => Set(ref _host, value); }
     public int Port { get => _port; set => Set(ref _port, value); }
 
@@ -64,11 +62,9 @@ public sealed class StreamingSettings : INotifyPropertyChanged
 {
     private int _httpPort = Defaults.StreamHttpPort;
     private bool _setFirewallRule = true;
-    private bool _playersFollowSystemVolume = true;
 
     public int HttpPort { get => _httpPort; set => Set(ref _httpPort, value); }
     public bool SetFirewallRule { get => _setFirewallRule; set => Set(ref _setFirewallRule, value); }
-    public bool PlayersFollowSystemVolume { get => _playersFollowSystemVolume; set => Set(ref _playersFollowSystemVolume, value); }
 
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
@@ -97,8 +93,14 @@ public sealed class ServicesSettings : INotifyPropertyChanged
     public bool Dlna { get => _dlna; set => Set(ref _dlna, value); }
     public bool AirPlay { get => _airPlay; set => Set(ref _airPlay, value); }
 
-    /// <summary>Puffergröße für DLNA-Renderer in ms. Höhere Werte stabilisieren gegen
-    /// Netzwerk-Aussetzer, niedrigere reduzieren die Start-Latenz. Default 3000 ms.</summary>
+    public bool IsOn(DeviceKind kind) => kind switch
+    {
+        DeviceKind.Lms => SqueezeBox,
+        DeviceKind.Dlna => Dlna,
+        _ => AirPlay,
+    };
+
+    /// <summary>Stille in ms, die ein DLNA-Renderer beim Verbinden vorab bekommt.</summary>
     public int DlnaBufferMs { get => _dlnaBufferMs; set => Set(ref _dlnaBufferMs, value); }
 
     /// <summary>Beim Öffnen der Streaming-Seite automatisch SSDP-Discovery anstoßen.</summary>
@@ -135,6 +137,34 @@ public sealed class SettingsModel
     /// <summary>Persistierte AirPlay-Empfänger (ohne LMS-Sync). Beim Start per mDNS aktualisiert.</summary>
     public ObservableCollection<PersistedAirPlayDevice> AirPlayDevices { get; set; } = new();
 
+    public IEnumerable<IDeviceEntry> Devices(DeviceKind kind) => (kind switch
+    {
+        DeviceKind.Lms => Players.Where(p => !p.IsLocalDevice).Cast<IDeviceEntry>(),
+        DeviceKind.Dlna => DlnaRenderers,
+        _ => AirPlayDevices,
+    }).OrderBy(d => d.SortOrder).ToList();
+
+    /// <summary>Die gewählte Audio-Quelle. Ohne gespeicherte Quelle entsteht eine, die dem Windows-Standardgerät folgt.</summary>
+    public CaptureProfile ActiveCaptureProfile()
+    {
+        var profile = CaptureProfiles.FirstOrDefault(p => p.Id == ActiveCaptureProfileId) ?? CaptureProfiles.FirstOrDefault();
+        if (profile is null) CaptureProfiles.Add(profile = new CaptureProfile());
+        ActiveCaptureProfileId = profile.Id;
+        return profile;
+    }
+
+    public IDeviceEntry? FindDevice(DeviceKey key) => Devices(key.Kind).FirstOrDefault(d => d.Key == key);
+
+    public void RemoveDevice(DeviceKey key)
+    {
+        switch (FindDevice(key))
+        {
+            case PersistedPlayer p: Players.Remove(p); break;
+            case PersistedDlnaRenderer d: DlnaRenderers.Remove(d); break;
+            case PersistedAirPlayDevice a: AirPlayDevices.Remove(a); break;
+        }
+    }
+
     /// <summary>Letzte Position/Größe des Settings-Fensters.</summary>
     public WindowPlacement SettingsWindow { get; set; } = new();
 
@@ -158,27 +188,30 @@ public sealed class SettingsModel
     public bool WasStreamingAtExit { get; set; }
 }
 
-public sealed class PersistedAirPlayDevice
+public sealed class PersistedAirPlayDevice : IDeviceEntry
 {
     public required string Id { get; set; }
     public required string FriendlyName { get; set; }
     public required string Host { get; set; }
     public int Port { get; set; }
-    public bool SupportsAirPlay2 { get; set; }
+    /// <summary>Siehe <see cref="AirPlayDevice.EncryptionTypes"/>.</summary>
+    public string? EncryptionTypes { get; set; }
     public string? Model { get; set; }
-    public string? Manufacturer { get; set; }
     public DateTimeOffset? LastSeenUtc { get; set; }
     public string? CustomName { get; set; }
-    /// <summary>„aktiv"-CheckBox = im Mini-Fenster sichtbar.</summary>
     public bool IsEnabled { get; set; } = true;
     /// <summary>Lautsprecher-Toggle = Stream läuft auf diesem Empfänger mit.</summary>
     public bool IsPlayActive { get; set; }
     public int VolumePercent { get; set; } = 50;
-    /// <summary>Reihenfolge der Karte im Hauptfenster. 0 = noch nicht durchnummeriert (Migration).</summary>
     public int SortOrder { get; set; }
+
+    DeviceKey IDeviceEntry.Key => new(DeviceKind.AirPlay, Id);
+    string IDeviceEntry.OriginalName => FriendlyName;
+    bool IDeviceEntry.IsActive { get => IsPlayActive; set => IsPlayActive = value; }
+    int IDeviceEntry.Volume { get => VolumePercent; set => VolumePercent = value; }
 }
 
-public sealed class PersistedDlnaRenderer
+public sealed class PersistedDlnaRenderer : IDeviceEntry
 {
     public required string Udn { get; set; }
     public required string FriendlyName { get; set; }
@@ -188,13 +221,16 @@ public sealed class PersistedDlnaRenderer
     public string? ModelName { get; set; }
     public DateTimeOffset? LastSeenUtc { get; set; }
     public string? CustomName { get; set; }
-    /// <summary>„aktiv"-CheckBox = im Mini-Fenster sichtbar.</summary>
     public bool IsEnabled { get; set; } = true;
     /// <summary>Lautsprecher-Toggle = Stream läuft auf diesem Renderer mit.</summary>
     public bool IsPlayActive { get; set; }
     public int VolumePercent { get; set; } = 50;
-    /// <summary>Reihenfolge der Karte im Hauptfenster. 0 = noch nicht durchnummeriert (Migration).</summary>
     public int SortOrder { get; set; }
+
+    DeviceKey IDeviceEntry.Key => new(DeviceKind.Dlna, Udn);
+    string IDeviceEntry.OriginalName => FriendlyName;
+    bool IDeviceEntry.IsActive { get => IsPlayActive; set => IsPlayActive = value; }
+    int IDeviceEntry.Volume { get => VolumePercent; set => VolumePercent = value; }
 }
 
 /// <summary>

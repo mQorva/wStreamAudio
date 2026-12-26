@@ -1,6 +1,6 @@
 # Technischer Stand und Roadmap
 
-Stand: 27. August 2026
+Stand: 24. Dezember 2026
 
 Dieses Dokument trennt zwischen im Quellcode vorhandener Implementierung und
 tatsächlich durchgeführter Verifikation. Ein grüner Build oder Unit-Test ist
@@ -11,7 +11,8 @@ kein Nachweis für die Wiedergabe auf realen LMS-, DLNA- oder AirPlay-Geräten.
 Aktuell nachgewiesen:
 
 - Debug-Build der vollständigen Solution unter Windows x64
-- sechs Core- und zwei Infrastructure-Tests
+- Core- und Infrastructure-Tests, darunter Gerätesteuerung der Pipeline und
+  AirPlay-Sender gegen einen nachgebildeten RTSP-Empfänger
 - statischer Abgleich der beschriebenen Pfade mit dem aktuellen Quellcode
 
 Noch nicht als aktuelle Akzeptanz nachgewiesen:
@@ -22,7 +23,6 @@ Noch nicht als aktuelle Akzeptanz nachgewiesen:
 - Wiedergabe und Synchronisierung auf realen LMS-/Squeezebox-Playern
 - direkte Wiedergabe auf einer repräsentativen Auswahl von DLNA-Renderern
 - direkte AirPlay-1-Wiedergabe auf den in der Oberfläche gefundenen Geräten
-- vollständige englische Oberfläche
 
 ## Implementierter Hauptpfad
 
@@ -55,26 +55,22 @@ CPU- oder Netzwerkengpässe.
 | Funktion | Implementierung | Aktuelle Akzeptanz |
 |---|---|---|
 | Endpoint-Loopback | vorhanden | Build; kein aktueller Gerätetest |
-| Standardgerät verfolgen | vorhanden | nicht aktuell manuell geprüft |
+| Standardgerät verfolgen | vorhanden, auch bei laufendem Stream | Test der Pipeline; nicht manuell geprüft |
 | konkreter aktiver Endpoint | vorhanden | nicht aktuell manuell geprüft |
 | Mono-/Mehrkanal-Downmix | vorhanden | kein eigener Audioreferenztest |
 | Stille-Keep-Alive | vorhanden | kein Langzeittest |
 | MP3-HTTP-Stream | vorhanden | kein aktueller Last- oder Dauertest |
-| Per-App-Capture | nur Modell und UI | Runtime weist diesen Modus zurück |
-| Profil-Zielsamplerate | nur Modell und UI | Endpoint-Capture nutzt Mixformat |
 | WAV/FLAC-Ausgabe | nicht vorhanden | nicht geplant, solange kein Bedarf belegt ist |
 
 ### LMS / Squeezebox
 
-Vorhanden sind JSON-RPC-Aufrufe für Playerliste, Power, Lautstärke,
-Synchronisierung, Wiedergabe, Pause und Stopp. LMS übernimmt die
+Vorhanden sind JSON-RPC-Aufrufe für Playerliste, Einschalten, Lautstärke,
+Synchronisierung, Wiedergabe und Stopp. LMS übernimmt die
 Synchronisierung innerhalb seiner Playergruppe; wStreamAudio garantiert keine
 Synchronität mit direkt angesteuerten DLNA- oder AirPlay-Geräten.
 
-Nicht vorhanden sind eine funktionierende LMS-Erkennung per mDNS und eine
-laufende Übernahme externer Lautstärkeänderungen. Das vorhandene
-`AutoDiscover`-Setting und das interne Lautstärke-Event dürfen nicht als
-fertige Funktionen dokumentiert werden.
+Nicht vorhanden sind eine automatische Suche nach dem LMS und die Übernahme
+extern geänderter Lautstärken.
 
 ### DLNA / UPnP
 
@@ -88,10 +84,10 @@ hinzu. Er stabilisiert keine bereits laufende Übertragung.
 ### AirPlay
 
 mDNS-Suche und ein eigener AirPlay-1-/RAOP-Sender sind implementiert. Der
-Sender verwendet RTSP/RTP, L16 mit 44,1 kHz und eine einfache interne
-Sampleratenumrechnung. Retransmission und AirPlay 2 fehlen. Der Pfad ist daher
-experimentell; aus erfolgreicher Discovery folgt nicht, dass ein Gerät den
-Stream annimmt.
+Sender verwendet RTSP/RTP mit unkomprimiertem ALAC, 44,1 kHz und Sync-Paketen.
+Verschlüsselt wird nur, wenn der Empfänger keine unverschlüsselte Übertragung
+anbietet. Das erneute Senden verlorener Pakete und AirPlay 2 fehlen. Der Pfad
+ist auf echten Geräten nicht nachgewiesen und daher experimentell.
 
 ### Oberfläche und Einstellungen
 
@@ -99,9 +95,8 @@ Vorhanden sind Tray-Menü, Mini-Fenster, Einstellungsfenster,
 Capture-Profile, Gerätekarten, Sortierung, Autostart, Fensterpositionen sowie
 automatisch gespeicherte JSON-Einstellungen.
 
-System-, helles und dunkles Farbschema sind implementiert. Eine Umschaltung
-zwischen Deutsch und Englisch existiert, zahlreiche XAML-Texte sind aber noch
-fest deutsch. Die Oberfläche ist deshalb nicht vollständig lokalisiert.
+System-, helles und dunkles Farbschema sowie die Umschaltung zwischen Deutsch
+und Englisch sind implementiert.
 
 ### Installation und Release
 
@@ -121,10 +116,7 @@ nicht als ohne Windows-Warnung installierbar beschrieben werden.
 3. HTTP-Pipeline unter CPU-Last instrumentieren und als Dauertest prüfen.
 4. Direkte DLNA- und AirPlay-Unterstützung anhand einer dokumentierten
    Geräteliste klassifizieren.
-5. Per-App-Capture entweder implementieren oder die Bedienelemente deaktivieren.
-6. Unbenutzte LMS-Auto-Discovery entfernen oder vollständig implementieren.
-7. Verbleibende fest deutsche UI-Texte lokalisieren.
-8. Installer signieren, bevor ein stabiles Release veröffentlicht wird.
+5. Installer signieren, bevor ein stabiles Release veröffentlicht wird.
 
 ## Release-Gate für eine stabile Version
 

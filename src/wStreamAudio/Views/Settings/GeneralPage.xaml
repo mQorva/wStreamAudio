@@ -12,27 +12,22 @@
         <StackPanel Spacing="6">
             <tk:SettingsCard x:Name="AutostartCard">
                 <ToggleSwitch x:Name="AutostartToggle"
-                              OnContent="an" OffContent="aus"
                               Toggled="AutostartToggle_Toggled" />
             </tk:SettingsCard>
             <tk:SettingsCard x:Name="LaunchHiddenCard">
                 <ToggleSwitch x:Name="LaunchHiddenToggle"
-                              OnContent="an" OffContent="aus"
                               Toggled="LaunchHiddenToggle_Toggled" />
             </tk:SettingsCard>
             <tk:SettingsCard x:Name="ResumePlaybackCard">
                 <ToggleSwitch x:Name="ResumePlaybackToggle"
-                              OnContent="an" OffContent="aus"
                               Toggled="ResumePlaybackToggle_Toggled" />
             </tk:SettingsCard>
             <tk:SettingsCard x:Name="MiniWindowCard">
                 <ToggleSwitch x:Name="MiniWindowToggle"
-                              OnContent="an" OffContent="aus"
                               Toggled="MiniWindowToggle_Toggled" />
             </tk:SettingsCard>
             <tk:SettingsCard x:Name="AutoActivateCard">
                 <ToggleSwitch x:Name="AutoActivateToggle"
-                              OnContent="an" OffContent="aus"
                               Toggled="AutoActivateToggle_Toggled" />
             </tk:SettingsCard>
             <tk:SettingsCard x:Name="ThemeCard">

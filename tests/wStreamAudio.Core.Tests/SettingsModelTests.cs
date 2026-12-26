@@ -23,18 +23,15 @@ public class SettingsModelTests
         {
             Id = "00:04:20:11:22:33",
             CustomName = "Wohnzimmer",
-            AppControlsVolume = true,
             TrimPercent = 80,
             InActiveSyncGroup = true
         });
         model.CaptureProfiles.Add(new CaptureProfile
         {
             Name = "SPDIF Hi-Q",
-            Mode = CaptureMode.EndpointLoopback,
             FollowDefaultEndpoint = false,
             EndpointId = "{0.0.0.00000000}.{abc}",
-            EndpointDisplayName = "SPDIF Out",
-            SampleRate = 48000
+            EndpointDisplayName = "SPDIF Out"
         });
         model.ActiveCaptureProfileId = model.CaptureProfiles[0].Id;
 
@@ -44,11 +41,10 @@ public class SettingsModelTests
         Assert.NotNull(roundTrip);
         Assert.Single(roundTrip!.Players);
         Assert.Equal(80, roundTrip.Players[0].TrimPercent);
-        Assert.True(roundTrip.Players[0].AppControlsVolume);
+        Assert.True(roundTrip.Players[0].InActiveSyncGroup);
         Assert.Equal("Wohnzimmer", roundTrip.Players[0].CustomName);
         Assert.Single(roundTrip.CaptureProfiles);
-        Assert.Equal(CaptureMode.EndpointLoopback, roundTrip.CaptureProfiles[0].Mode);
-        Assert.Equal(48000, roundTrip.CaptureProfiles[0].SampleRate);
+        Assert.Equal("SPDIF Out", roundTrip.CaptureProfiles[0].EndpointDisplayName);
         Assert.Equal(roundTrip.CaptureProfiles[0].Id, roundTrip.ActiveCaptureProfileId);
     }
 }

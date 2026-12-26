@@ -2,26 +2,17 @@ using wStreamAudio.Core.Models;
 
 namespace wStreamAudio.Core.Abstractions;
 
-/// <summary>
-/// AirPlay-1-Sender (RAOP). Pro aktivem Gerät baut die Implementierung eine RTSP-Session
-/// auf, hält einen verschlüsselten RTP-Audio-Stream und meldet Volumen via SET_PARAMETER.
-/// Capture-Frames werden über <see cref="PushPcmFrame"/> in einen Ring-Puffer pro
-/// Session geschoben — analog zum HTTP-Stream-Server.
-/// </summary>
+/// <summary>AirPlay-1-Sender (RAOP) mit einer eigenen Verbindung je Empfänger.</summary>
 public interface IAirPlaySender
 {
-    /// <summary>Baut RTSP-Handshake + RTP-Stream zum Gerät auf.</summary>
-    Task PlayAsync(AirPlayDevice device, CancellationToken ct = default);
+    /// <summary>Baut die Verbindung auf und beginnt mit der angegebenen Lautstärke (0..100).</summary>
+    Task PlayAsync(AirPlayDevice device, int volumePercent, CancellationToken ct = default);
 
-    /// <summary>Schickt TEARDOWN und schließt die Session.</summary>
     Task StopAsync(AirPlayDevice device, CancellationToken ct = default);
 
-    /// <summary>Setzt Lautstärke 0..100. Wird zu RAOP-dB konvertiert (-30..0; 0 → -144 = mute).</summary>
+    /// <summary>Lautstärke 0..100 einer laufenden Verbindung. Ohne Verbindung passiert nichts.</summary>
     Task SetVolumeAsync(AirPlayDevice device, int volumePercent, CancellationToken ct = default);
 
-    /// <summary>
-    /// Pusht rohe interleaved-stereo-16-bit-PCM-Bytes in alle aktiven RAOP-Sessions.
-    /// Wird von der Pipeline pro Capture-Frame aufgerufen.
-    /// </summary>
+    /// <summary>Verteilt einen Block 16-bit-Stereo-PCM an alle Verbindungen.</summary>
     void PushPcmFrame(ReadOnlySpan<byte> pcm16LeStereo, int sampleRate);
 }

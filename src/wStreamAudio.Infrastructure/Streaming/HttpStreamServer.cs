@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using NAudio.Lame;
 using NAudio.Wave;
 using wStreamAudio.Core.Abstractions;
+using wStreamAudio.Infrastructure.Audio;
 
 namespace wStreamAudio.Infrastructure.Streaming;
 
@@ -43,10 +44,11 @@ public sealed class HttpStreamServer : IStreamServer
     {
         if (_listener is not null) return Task.CompletedTask;
 
+        var listener = new TcpListener(IPAddress.Any, port);
+        listener.Start();
         _port = port;
-        _listener = new TcpListener(IPAddress.Any, port);
-        _listener.Start();
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _listener = listener;
+        _cts = new CancellationTokenSource();
         _acceptLoop = Task.Run(() => AcceptLoopAsync(_cts.Token));
         _log.LogInformation("StreamServer hört auf Port {Port} (MP3 {Br} kbps)", port, Mp3BitrateKbps);
         return Task.CompletedTask;
@@ -84,6 +86,8 @@ public sealed class HttpStreamServer : IStreamServer
         {
             tcp.NoDelay = true;
             tcp.SendBufferSize = 64 * 1024;
+            // Ein hängender Empfänger darf Aufnahme und andere Geräte nicht dauerhaft blockieren.
+            tcp.SendTimeout = 5000;
             var netStream = tcp.GetStream();
             using var reader = new StreamReader(netStream, Encoding.ASCII, leaveOpen: true);
 
@@ -124,9 +128,11 @@ public sealed class HttpStreamServer : IStreamServer
             // LAME-Encoder pro Client erzeugen. Schreibt MP3-Frames direkt in den TCP-Stream.
             LameMP3FileWriter writer;
             CountingWriteStream encodedStream;
+            int sampleRate;
             try
             {
-                var inputFormat = new WaveFormat(_sampleRate, 16, _channels);
+                sampleRate = _sampleRate;
+                var inputFormat = new WaveFormat(sampleRate, 16, _channels);
                 encodedStream = new CountingWriteStream(netStream);
                 writer = new LameMP3FileWriter(encodedStream, inputFormat, Mp3BitrateKbps);
                 StreamLog.Write($"LAME init OK for {remote}");
@@ -159,7 +165,7 @@ public sealed class HttpStreamServer : IStreamServer
                 StreamLog.Write($"priming FAILED for {remote}: {ex.GetType().Name}: {ex.Message}");
             }
 
-            streamClient = new StreamClient(tcp, encodedStream, writer);
+            streamClient = new StreamClient(tcp, encodedStream, writer, sampleRate);
             lock (_clientsLock) { _clients.Add(streamClient); }
             StreamLog.Write($"client {remote} added, total clients: {_clients.Count}");
 
@@ -235,7 +241,9 @@ public sealed class HttpStreamServer : IStreamServer
                 lock (c.WriteLock)
                 {
                     if (c.Closed) continue;
-                    c.Encoder.Write(buffer, 0, buffer.Length);
+                    // Nach einem Wechsel der Audio-Quelle kann die Abtastrate von der des Encoders abweichen.
+                    var data = sampleRate == c.SampleRate ? buffer : c.Resampler.Process(buffer, sampleRate, c.SampleRate);
+                    c.Encoder.Write(data, 0, data.Length);
                 }
                 c.BytesIn += buffer.Length;
                 c.EncodedBytes = c.Stream.BytesWritten;
@@ -414,17 +422,21 @@ public sealed class HttpStreamServer : IStreamServer
 
     private sealed class StreamClient
     {
-        public StreamClient(TcpClient tcp, CountingWriteStream stream, LameMP3FileWriter encoder)
+        public StreamClient(TcpClient tcp, CountingWriteStream stream, LameMP3FileWriter encoder, int sampleRate)
         {
             Tcp = tcp;
             Stream = stream;
             Encoder = encoder;
+            SampleRate = sampleRate;
             LastLogTicks = DateTime.UtcNow.Ticks;
             LastEncodedBytes = stream.BytesWritten;
         }
         public TcpClient Tcp { get; }
         public CountingWriteStream Stream { get; }
         public LameMP3FileWriter Encoder { get; }
+        /// <summary>Abtastrate, mit der der Encoder angelegt wurde. Sie bleibt für die ganze Verbindung fest.</summary>
+        public int SampleRate { get; }
+        public LinearResampler Resampler { get; } = new();
         public object WriteLock { get; } = new();
         public long BytesIn { get; set; }
         public long EncodedBytes { get; set; }

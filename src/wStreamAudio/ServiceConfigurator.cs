@@ -9,9 +9,7 @@ using wStreamAudio.Infrastructure.Lms;
 using wStreamAudio.Infrastructure.Settings;
 using wStreamAudio.Infrastructure.SingleInstance;
 using wStreamAudio.Infrastructure.Streaming;
-using wStreamAudio.Infrastructure.Volume;
 using wStreamAudio.Profile;
-using wStreamAudio.Services;
 
 namespace wStreamAudio;
 
@@ -32,19 +30,17 @@ internal static class ServiceConfigurator
         services.AddSingleton<IAutostartService, WindowsAutostartService>();
         services.AddSingleton<ISingleInstance, NamedPipeSingleInstance>();
         services.AddSingleton<IFirewallService, NetshFirewallService>();
-        services.AddSingleton<EndpointMonitor>();
 
         // Audio
         services.AddSingleton<IAudioEndpointCatalog, WindowsAudioEndpointCatalog>();
         services.AddSingleton<IAudioCapture, WasapiLoopbackSource>();
+        services.AddSingleton<ISystemMute, WindowsMuteMonitor>();
 
         // Streaming
         services.AddSingleton<IStreamServer, HttpStreamServer>();
 
         // LMS
         services.AddHttpClient<ILmsClient, LmsJsonRpcClient>();
-        services.AddSingleton<IVolumeService, WindowsVolumeService>();
-        services.AddSingleton<IPlayerStateBus, Infrastructure.Players.InProcessPlayerStateBus>();
         services.AddSingleton<IAirPlayDiscovery, Infrastructure.AirPlay.AirPlayDiscovery>();
         services.AddSingleton<IAirPlaySender, Infrastructure.AirPlay.RaopSender>();
 
@@ -53,6 +49,7 @@ internal static class ServiceConfigurator
 
         // Pipeline
         services.AddSingleton<StreamPipelineCoordinator>();
+        services.AddSingleton<DeviceDiscovery>();
 
         return services.BuildServiceProvider();
     }

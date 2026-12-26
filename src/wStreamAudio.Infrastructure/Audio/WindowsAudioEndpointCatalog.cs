@@ -1,14 +1,21 @@
 using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
 using wStreamAudio.Core.Abstractions;
 
 namespace wStreamAudio.Infrastructure.Audio;
 
-public sealed class WindowsAudioEndpointCatalog : IAudioEndpointCatalog
+public sealed class WindowsAudioEndpointCatalog : IAudioEndpointCatalog, IMMNotificationClient, IDisposable
 {
+    private readonly MMDeviceEnumerator _notifications = new();
+
+    public WindowsAudioEndpointCatalog() => _notifications.RegisterEndpointNotificationCallback(this);
+
+    public event EventHandler? EndpointsChanged;
+
     public IReadOnlyList<AudioEndpointInfo> EnumerateRenderEndpoints()
     {
+        var defaultId = GetDefaultRenderEndpoint()?.Id;
         using var enumerator = new MMDeviceEnumerator();
-        var defaultId = SafeDefaultId(enumerator);
         var list = new List<AudioEndpointInfo>();
         foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
         {
@@ -32,16 +39,19 @@ public sealed class WindowsAudioEndpointCatalog : IAudioEndpointCatalog
         }
     }
 
-    private static string? SafeDefaultId(MMDeviceEnumerator enumerator)
+    void IMMNotificationClient.OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
     {
-        try
-        {
-            using var d = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-            return d.ID;
-        }
-        catch
-        {
-            return null;
-        }
+        if (flow == DataFlow.Render && role == Role.Multimedia) EndpointsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    void IMMNotificationClient.OnDeviceStateChanged(string deviceId, DeviceState newState) => EndpointsChanged?.Invoke(this, EventArgs.Empty);
+    void IMMNotificationClient.OnDeviceAdded(string pwstrDeviceId) { }
+    void IMMNotificationClient.OnDeviceRemoved(string deviceId) { }
+    void IMMNotificationClient.OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) { }
+
+    public void Dispose()
+    {
+        try { _notifications.UnregisterEndpointNotificationCallback(this); } catch { /* beim Beenden unkritisch */ }
+        _notifications.Dispose();
     }
 }

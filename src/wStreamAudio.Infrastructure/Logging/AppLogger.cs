@@ -16,28 +16,19 @@ public static class AppLogger
         _dataFolder = dataFolderName;
     }
 
-    public static void WriteMessage(string message)
-    {
-        try
-        {
-            var path = LogPath();
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.AppendAllText(path, $"{DateTimeOffset.Now:O} [app]    {message}{Environment.NewLine}");
-        }
-        catch { /* Logging darf nicht crashen. */ }
-    }
+    public static void WriteMessage(string message) => Append("[app]   ", message);
 
-    public static void Write(Exception exception)
+    public static void Write(Exception exception) => Append("[error] ", exception + Environment.NewLine);
+
+    internal static void Append(string category, string message)
     {
         try
         {
             var path = LogPath();
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.AppendAllText(
-                path,
-                $"{DateTimeOffset.Now:O} [error]  {exception}{Environment.NewLine}{Environment.NewLine}");
+            File.AppendAllText(path, $"{DateTimeOffset.Now:O} {category} {message}{Environment.NewLine}");
         }
-        catch { /* siehe oben */ }
+        catch { /* Protokollieren darf keinen Folgefehler auslösen. */ }
     }
 
     private static string LogPath() => Path.Combine(

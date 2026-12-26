@@ -27,20 +27,8 @@ public sealed partial class AboutWindow : Window
             App.Instance?.Services.GetService<wStreamAudio.Core.Abstractions.ISettingsService>()
                 ?.Current.General.Theme ?? wStreamAudio.Core.Settings.AppTheme.System);
 
-        var asm = Assembly.GetExecutingAssembly();
-        var version = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-                      ?? asm.GetName().Version?.ToString()
-                      ?? "0.0.0";
-        var plus = version.IndexOf('+');
-        if (plus > 0) version = version[..plus];
-        var copyright = asm.GetCustomAttribute<AssemblyCopyrightAttribute>()?.Copyright ?? string.Empty;
-
-        VersionText.Text = $"Version {version}";
-        CopyrightText.Text = copyright;
-        DescriptionText.Text =
-            "System-Audio über WASAPI Loopback einfangen, als MP3 streamen und in den " +
-            "Logitech Media Server (LMS) und an DLNA-Renderer schicken. Optional mit " +
-            "AirPlay-Brücke. Multiroom-Sync über Squeeze-Player.";
+        VersionText.Text = $"{Localization.Strings.AboutVersion} {Services.AppInfo.Version}";
+        CopyrightText.Text = typeof(App).Assembly.GetCustomAttribute<AssemblyCopyrightAttribute>()?.Copyright ?? string.Empty;
 
         var logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "App256.png");
         if (File.Exists(logoPath))

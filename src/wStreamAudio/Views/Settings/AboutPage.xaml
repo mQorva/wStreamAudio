@@ -2,6 +2,7 @@
     x:Class="wStreamAudio.Views.Settings.AboutPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:wStreamAudio.Localization"
     xmlns:tk="using:CommunityToolkit.WinUI.Controls"
     Background="Transparent">
 
@@ -10,28 +11,18 @@
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="6">
-            <tk:SettingsCard Header="Version"
-                             x:Name="VersionCard">
-                <TextBlock x:Name="VersionText" Style="{ThemeResource BodyTextBlockStyle}" />
+            <tk:SettingsCard x:Name="VersionCard" Header="{x:Bind loc:Strings.AboutVersion}">
+                <TextBlock x:Name="VersionText" />
             </tk:SettingsCard>
-            <tk:SettingsCard Header="Lizenz"
-                             Description="Diese App steht unter MIT-Lizenz.">
-                <HyperlinkButton Content="Lizenz öffnen" Click="OpenLicense_Click" />
+            <tk:SettingsCard Header="{x:Bind loc:Strings.AboutLicense}" Description="{x:Bind loc:Strings.AboutLicenseDesc}">
+                <HyperlinkButton Content="{x:Bind loc:Strings.AboutLicenseOpen}" Click="OpenLicense_Click" />
             </tk:SettingsCard>
-            <tk:SettingsCard Header="Drittanbieter-Komponenten"
-                             Description="Liste aller eingebundenen NuGet-Pakete.">
-                <HyperlinkButton Content="Drittanbieter-Hinweise öffnen" Click="OpenThirdParty_Click" />
+            <tk:SettingsCard Header="{x:Bind loc:Strings.AboutThirdParty}" Description="{x:Bind loc:Strings.AboutThirdPartyDesc}">
+                <HyperlinkButton Content="{x:Bind loc:Strings.AboutThirdPartyOpen}" Click="OpenThirdParty_Click" />
             </tk:SettingsCard>
-            <tk:SettingsCard Header="Lokale Daten"
-                             Description="Pfade zu Settings und Logs.">
-                <StackPanel>
-                    <TextBlock x:Name="DataPathText"
-                               Style="{ThemeResource CaptionTextBlockStyle}"
-                               IsTextSelectionEnabled="True" />
-                    <TextBlock x:Name="LogsPathText"
-                               Style="{ThemeResource CaptionTextBlockStyle}"
-                               IsTextSelectionEnabled="True" />
-                </StackPanel>
+            <tk:SettingsCard Header="{x:Bind loc:Strings.AboutData}" Description="{x:Bind loc:Strings.AboutDataDesc}">
+                <TextBlock x:Name="DataPathText" IsTextSelectionEnabled="True" TextWrapping="Wrap"
+                           Style="{ThemeResource CaptionTextBlockStyle}" />
             </tk:SettingsCard>
         </StackPanel>
     </ScrollViewer>

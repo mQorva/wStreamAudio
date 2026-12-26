@@ -14,77 +14,70 @@ namespace wStreamAudio.Infrastructure.Audio;
 public sealed class WasapiLoopbackSource : IAudioCapture
 {
     private readonly ILogger<WasapiLoopbackSource> _log;
-    private readonly IAudioEndpointCatalog _catalog;
     private WasapiLoopbackCapture? _capture;
     private MMDevice? _device;
-    private bool _running;
+    private volatile bool _running;
     private long _lastFrameTicks;
+    private static readonly TimeSpan SilenceThreshold = TimeSpan.FromMilliseconds(100);
     private System.Threading.Timer? _silenceTimer;
-
-    public WasapiLoopbackSource(IAudioEndpointCatalog catalog, ILogger<WasapiLoopbackSource> log)
-    {
-        _catalog = catalog;
-        _log = log;
-    }
-
-    public bool IsRunning => _running;
-    public int SampleRate { get; private set; }
-    /// <summary>Wir liefern immer Stereo nach außen — Multi-Channel wird vorher downgemixt.</summary>
-    public int Channels { get; private set; } = 2;
-    public int BitsPerSample { get; private set; } = 16;
     private int _wasapiChannels = 2;
 
+    public WasapiLoopbackSource(ILogger<WasapiLoopbackSource> log) => _log = log;
+
+    public int SampleRate { get; private set; }
+    /// <summary>Immer Stereo: Mehrkanalton wird vorher heruntergemischt.</summary>
+    public int Channels => 2;
+    public string? EndpointId { get; private set; }
+
+    public event EventHandler? Interrupted;
     public event EventHandler<AudioFrameEventArgs>? Frame;
     public event EventHandler<AudioLevelEventArgs>? LevelChanged;
     private long _lastLevelEmitTicks;
 
-    public Task StartAsync(CaptureProfile profile, CancellationToken ct = default)
-    {
-        if (profile.Mode != CaptureMode.EndpointLoopback)
-        {
-            throw new InvalidOperationException("WasapiLoopbackSource unterstützt nur CaptureMode.EndpointLoopback.");
-        }
+    // Alle COM-Zugriffe laufen über den Threadpool (MTA). Würde der UI-Thread (STA) die Objekte anlegen,
+    // scheiterte jeder spätere Zugriff von einem anderen Thread mit E_NOINTERFACE.
+    public Task StartAsync(CaptureProfile profile, CancellationToken ct = default) => Task.Run(() => Start(profile), ct);
 
+    private void Start(CaptureProfile profile)
+    {
         StopInternal();
 
         var enumerator = new MMDeviceEnumerator();
         try
         {
             _device = ResolveDevice(enumerator, profile)
-                      ?? throw new InvalidOperationException("Kein passender Render-Endpoint gefunden.");
+                      ?? throw new InvalidOperationException("Das Wiedergabegerät der Audio-Quelle ist nicht verfügbar.");
 
             _capture = new WasapiLoopbackCapture(_device);
             SampleRate = _capture.WaveFormat.SampleRate;
             _wasapiChannels = _capture.WaveFormat.Channels;
-            // Nach außen liefern wir IMMER Stereo. Multi-Channel-Quellen (5.1, 7.1)
-            // werden in OnData per ITU-R-BS.775-Downmix in 2 Kanäle gemischt — sonst
-            // schluckt LAME / die meisten anderen Encoder das nicht.
-            Channels = 2;
-            BitsPerSample = 16;
+            EndpointId = _device.ID;
 
             _capture.DataAvailable += OnData;
+            var started = _capture;
             _capture.RecordingStopped += (_, e) =>
             {
-                if (e.Exception is not null)
-                {
-                    _log.LogError(e.Exception, "WASAPI-Loopback abgebrochen");
-                }
+                if (e.Exception is null || !ReferenceEquals(started, _capture)) return;
+                _log.LogError(e.Exception, "WASAPI-Loopback abgebrochen");
+                EndpointId = null;
+                Interrupted?.Invoke(this, EventArgs.Empty);
             };
             _capture.StartRecording();
             _running = true;
             _lastFrameTicks = DateTime.UtcNow.Ticks;
-            // Keep-Alive: alle 100 ms prüfen — wenn die Audio-Engine grade still ist
-            // (Windows pausiert sie, sobald nichts spielt), liefern wir selbst Stille,
-            // damit der HTTP-Stream zu LMS / DLNA-Renderern nicht abreißt.
-            _silenceTimer = new System.Threading.Timer(EmitSilenceIfStale, null, 100, 100);
+            // Windows liefert keine Blöcke, solange nichts spielt. Dann füllt der Timer mit Stille auf.
+            _silenceTimer = new System.Threading.Timer(EmitSilenceIfStale, null, 50, 50);
             _log.LogInformation("Loopback gestartet auf '{Name}' ({Sr} Hz, {Ch} ch)", _device.FriendlyName, SampleRate, Channels);
+        }
+        catch
+        {
+            StopInternal();
+            throw;
         }
         finally
         {
             enumerator.Dispose();
         }
-
-        return Task.CompletedTask;
     }
 
     private static MMDevice? ResolveDevice(MMDeviceEnumerator enumerator, CaptureProfile profile)
@@ -197,24 +190,19 @@ public sealed class WasapiLoopbackSource : IAudioCapture
     private void EmitSilenceIfStale(object? state)
     {
         if (!_running) return;
-        var ageMs = (DateTime.UtcNow.Ticks - Volatile.Read(ref _lastFrameTicks)) / TimeSpan.TicksPerMillisecond;
-        if (ageMs < 150) return; // Echtes Audio kommt — kein Bedarf für Stille.
+        var now = DateTime.UtcNow.Ticks;
+        var gap = TimeSpan.FromTicks(now - Volatile.Read(ref _lastFrameTicks));
+        if (gap < SilenceThreshold) return;
 
-        var sr = SampleRate > 0 ? SampleRate : 44100;
-        var ch = Channels > 0 ? Channels : 2;
-        // ~80 ms Block: gibt LMS und DLNA-Renderern genug Buffer, um den Stream offen zu halten.
-        var samples = sr * 80 / 1000;
-        var pcm = new byte[samples * ch * 2];
-        // pcm ist bereits 0-initialisiert (16-bit PCM, also Stille).
-        _lastFrameTicks = DateTime.UtcNow.Ticks;
+        // Genau die vergangene Zeit auffüllen. Mit weniger liefe der Puffer der Empfänger allmählich leer.
+        _lastFrameTicks = now;
+        var frames = (int)(SampleRate * Math.Min(gap.TotalSeconds, 1));
+        var pcm = new byte[frames * Channels * 2];
         Frame?.Invoke(this, new AudioFrameEventArgs(pcm, pcm.Length));
     }
 
     public Task StopAsync(CancellationToken ct = default)
-    {
-        StopInternal();
-        return Task.CompletedTask;
-    }
+        => Task.Run(StopInternal, ct);
 
     private void StopInternal()
     {
@@ -238,15 +226,14 @@ public sealed class WasapiLoopbackSource : IAudioCapture
             // ignore
         }
 
-        _capture?.Dispose();
+        var capture = _capture;
         _capture = null;
+        capture?.Dispose();
+        EndpointId = null;
         _device?.Dispose();
         _device = null;
     }
 
     public ValueTask DisposeAsync()
-    {
-        StopInternal();
-        return ValueTask.CompletedTask;
-    }
+        => new(StopAsync());
 }

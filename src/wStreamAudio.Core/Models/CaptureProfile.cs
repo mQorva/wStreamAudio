@@ -1,37 +1,19 @@
 namespace wStreamAudio.Core.Models;
 
-public enum CaptureMode
-{
-    EndpointLoopback,
-    ProcessLoopback
-}
-
-public enum ProcessLoopbackMode
-{
-    Include,
-    Exclude
-}
-
+/// <summary>Audio-Quelle: ein Windows-Wiedergabegerät, dessen Ton abgegriffen wird.</summary>
 public sealed class CaptureProfile
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
-    public string Name { get; set; } = "Default Speakers";
-    public CaptureMode Mode { get; set; } = CaptureMode.EndpointLoopback;
 
-    /// <summary>Bei EndpointLoopback: Wenn true, folgt das Profil dem System-Default-Render-Endpoint.</summary>
+    /// <summary>Leer = automatisch angelegte Quelle, die Oberfläche zeigt dafür einen übersetzten Namen.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Wenn true, folgt die Quelle dem Windows-Standardgerät.</summary>
     public bool FollowDefaultEndpoint { get; set; } = true;
 
-    /// <summary>Bei EndpointLoopback (ohne FollowDefault): konkrete Endpoint-ID aus MMDevice.</summary>
+    /// <summary>Endpoint-ID des fest gewählten Geräts (nur ohne <see cref="FollowDefaultEndpoint"/>).</summary>
     public string? EndpointId { get; set; }
 
-    /// <summary>Anzeigename des Endpoints zur Wiedererkennung in der UI bei nicht erreichbarem Gerät.</summary>
+    /// <summary>Anzeigename zur Wiedererkennung, wenn das Gerät gerade nicht erreichbar ist.</summary>
     public string? EndpointDisplayName { get; set; }
-
-    /// <summary>Bei ProcessLoopback: Prozessname (z.B. "Spotify"). Wird zur Laufzeit zur PID aufgelöst.</summary>
-    public string? ProcessName { get; set; }
-
-    public ProcessLoopbackMode ProcessMode { get; set; } = ProcessLoopbackMode.Include;
-
-    /// <summary>0 = Auto (Mix-Format/Resample-Quelle); sonst 44100 oder 48000.</summary>
-    public int SampleRate { get; set; }
 }

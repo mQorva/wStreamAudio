@@ -9,42 +9,39 @@ using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using wStreamAudio.Core.Abstractions;
 using wStreamAudio.Core.Models;
+using wStreamAudio.Infrastructure.Audio;
 
 namespace wStreamAudio.Infrastructure.AirPlay;
 
 /// <summary>
-/// AirPlay-1-Sender via RAOP (Remote Audio Output Protocol). Implementiert das
-/// klassische RTSP+RTP-Verfahren mit AES-CBC-verschlüsselten L16-PCM-Frames.
-/// Funktioniert mit AirPort-Express, shairport-sync und Denon-AVRs im AirPlay-1-Modus.
-///
-/// Was bewusst NICHT da ist:
-///  * AirPlay 2 (Curve25519/PTP/SRP-Pairing) — Apple-Geräte wie HomePod/AppleTV
-///    sind damit ausgeschlossen.
-///  * Retransmission via Control-Port — Empfänger-Requests werden ignoriert.
-///  * Hi-res / 24-bit ALAC — wir senden L16 16-bit-Stereo bei 44.1 kHz.
+/// AirPlay-1-Sender (RAOP): RTSP für die Steuerung, RTP über UDP für den Ton. Gesendet wird unkomprimiertes
+/// ALAC mit 44,1 kHz und 16 Bit, ohne Verschlüsselung oder mit RSA/AES, falls der Empfänger es verlangt.
+/// Nicht enthalten: AirPlay 2 mit Pairing (HomePod, Apple TV) und das erneute Senden verlorener Pakete.
 /// </summary>
 public sealed class RaopSender : IAirPlaySender, IAsyncDisposable
 {
-    // Wohlbekannter AirPort-Express-Public-Key. Wird zur RSA-OAEP-Verschlüsselung
-    // des AES-Session-Keys verwendet — alle RAOP-Empfänger akzeptieren das.
-    private const string AirPortExpressPublicKeyPem = @"-----BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA59dE8qLieItsH1WgjrcF
-RKj6eUWqi+bGLOX1HL3U3GhC/j0Qg90u3sG/1CUtwC5vOYvfDmFI6oSFXi5ELabW
-JmT2dKHzBJKa3k9ok+8t9ucRqMd6DZHJ2YCCLlDRKSKv6kDqnw4UwPdpOMXziC/A
-MJ1hRW0t1zKkymMxK5JKhYr+MeqOaheh50sTV2YeM0Ng4S0qzlW7+pHasJyfgRkk
-0uH+xQZGqJ08gV3x69b9owWzL8XjEEHJW1MzhXLuNYxnFFkF/dV2/u4anPGTtPiC
-NvRTtkbQYV4Y8YqgPMA3WzCYrYDXq7+jLqsRzWjjyXdQqOQjGmcOSr5e1iy1IiPI
-twIDAQAB
------END PUBLIC KEY-----";
+    /// <summary>Öffentlicher AirPort-Express-Schlüssel, mit dem der AES-Sitzungsschlüssel verschlüsselt wird.</summary>
+    internal const string AirPortExpressPublicKeyPem = """
+        -----BEGIN PUBLIC KEY-----
+        MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA59dE8qLieItsH1WgjrcF
+        RKj6eUWqi+bGLOX1HL3U3GhC/j0Qg90u3sG/1CUtwC5vOYvfDmFI6oSFXi5ELabW
+        JmT2dKHzBJKa3k9ok+8t9ucRqMd6DZHJ2YCCLlDRKSKv6kDqnw4UwPdpOMXziC/A
+        Mj3Z/lUVX1G7WSHCAWKf1zNS1eLvqr+boEjXuBOitnZ/bDzPHrTOZz0Dew0uowxf
+        /+sG+NCK3eQJVxqcaJ/vEHKIVd2M+5qL71yJQ+87X6oV3eaYvt3zWZYD6z5vYTcr
+        tij2VZ9Zmni/UAaHqn9JdsBWLUEpVviYnhimNVvYFZeCXg/IdTQ+x4IRdiXNv5hE
+        ewIDAQAB
+        -----END PUBLIC KEY-----
+        """;
 
     // RAOP-Konstanten — fest verdrahtet, weil Empfänger das so erwarten.
     private const int RaopSampleRate = 44100;
-    private const int RaopChannels = 2;
-    private const int RaopBitsPerSample = 16;
     private const int FramesPerPacket = 352;          // Samples pro Kanal
-    private const int BytesPerPacket = FramesPerPacket * RaopChannels * 2; // 1408
+    private const int BytesPerPacket = FramesPerPacket * 4;
     private const int RtpHeaderLen = 12;
     private const byte RtpPayloadType = 96;
+    /// <summary>Vorlauf in Samples, den der Empfänger puffert (1 Sekunde).</summary>
+    private const uint LatencyFrames = 44100;
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
 
     private readonly ILogger<RaopSender> _log;
     private readonly ConcurrentDictionary<string, RaopSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
@@ -54,7 +51,7 @@ twIDAQAB
         _log = log;
     }
 
-    public async Task PlayAsync(AirPlayDevice device, CancellationToken ct = default)
+    public async Task PlayAsync(AirPlayDevice device, int volumePercent, CancellationToken ct = default)
     {
         if (_sessions.ContainsKey(device.Id))
         {
@@ -64,7 +61,7 @@ twIDAQAB
         var session = new RaopSession(device, _log);
         try
         {
-            await session.OpenAsync(ct).ConfigureAwait(false);
+            await session.OpenAsync(volumePercent, ct).ConfigureAwait(false);
             _sessions[device.Id] = session;
             _log.LogInformation("RAOP: Stream gestartet zu {Name} @ {Host}:{Port}",
                 device.FriendlyName, device.Host, device.Port);
@@ -121,6 +118,8 @@ twIDAQAB
     // ============================================================
     // Eine konkrete Session — eine RTSP-Verbindung + UDP-Audio-Sender.
     // ============================================================
+    private sealed class RtspStatusException(string message) : Exception(message);
+
     private sealed class RaopSession : IAsyncDisposable
     {
         private readonly AirPlayDevice _device;
@@ -130,7 +129,7 @@ twIDAQAB
         private readonly string _clientInstance;
         private readonly string _dacpId;
         private readonly string _activeRemote;
-        private readonly Channel<byte[]> _audioQueue;
+        private readonly Channel<(byte[] Pcm, int SampleRate)> _audioQueue;
         private readonly CancellationTokenSource _cts = new();
 
         private TcpClient? _rtsp;
@@ -152,18 +151,26 @@ twIDAQAB
         private uint _rtpTimestamp;
         private Task? _senderTask;
         private Task? _timingTask;
-        private readonly byte[] _carry = new byte[BytesPerPacket * 2];
-        private int _carryLen;
+        private byte[] _carry = [];
+        private readonly LinearResampler _resampler = new();
+        private readonly SemaphoreSlim _rtspLock = new(1, 1);
+        private readonly bool _encrypt;
+        private IPEndPoint? _controlEndpoint;
+        private bool _firstPacket = true;
+        private uint _framesSinceSync;
 
         public RaopSession(AirPlayDevice device, ILogger log)
         {
             _device = device;
             _log = log;
+            // Unverschlüsselt ist der gemeinsame Nenner. RSA nur, wenn der Empfänger nichts anderes anbietet.
+            var types = device.EncryptionTypes?.Split(',', StringSplitOptions.TrimEntries) ?? [];
+            _encrypt = types.Contains("1") && !types.Contains("0");
             _clientInstance = RandomHex(8);
             _dacpId = RandomHex(8);
             _activeRemote = RandomNumberGenerator.GetInt32(1, int.MaxValue).ToString(CultureInfo.InvariantCulture);
             // Größerer Puffer — bei Aussetzern (Discovery o.ä.) verlieren wir nicht sofort Audio.
-            _audioQueue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(64)
+            _audioQueue = Channel.CreateBounded<(byte[], int)>(new BoundedChannelOptions(64)
             {
                 FullMode = BoundedChannelFullMode.DropOldest,
                 SingleReader = true,
@@ -171,11 +178,16 @@ twIDAQAB
             });
         }
 
-        public async Task OpenAsync(CancellationToken ct)
+        public async Task OpenAsync(int volumePercent, CancellationToken ct)
         {
             _rtsp = new TcpClient();
             _rtsp.NoDelay = true;
-            await _rtsp.ConnectAsync(_device.Host, _device.Port, ct).ConfigureAwait(false);
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                timeout.CancelAfter(RequestTimeout);
+                try { await _rtsp.ConnectAsync(_device.Host, _device.Port, timeout.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException("Zeitüberschreitung beim Verbinden."); }
+            }
             _rtspStream = _rtsp.GetStream();
             _log.LogDebug("RAOP: TCP verbunden zu {Host}:{Port}", _device.Host, _device.Port);
 
@@ -187,20 +199,32 @@ twIDAQAB
             _localControlPort = ((IPEndPoint)_controlUdp.Client.LocalEndPoint!).Port;
             _localTimingPort = ((IPEndPoint)_timingUdp.Client.LocalEndPoint!).Port;
 
+            // Manche Empfänger fragen die Uhrzeit schon während des Aufbaus ab.
+            _timingTask = Task.Run(() => TimingLoopAsync(_cts.Token));
+
             // 1) OPTIONS — gibt Empfänger Gelegenheit, Challenge-Response zu fordern.
             await SendRtspAsync("OPTIONS", "*", null, null, ct).ConfigureAwait(false);
 
-            // 2) ANNOUNCE mit SDP-Body. AES-Key wird RSA-verschlüsselt mitgeschickt.
+            // Empfänger mit Verschlüsselungstyp 4 erwarten vor dem Ton einen Schlüsselaustausch. Ein beliebiger
+            // 32-Byte-Wert ist ein gültiger Curve25519-Schlüssel; die Antwort wird für AirPlay 1 nicht gebraucht.
+            if (_device.EncryptionTypes?.Split(',').Contains("4") == true)
+            {
+                byte[] body = [1, .. RandomNumberGenerator.GetBytes(32)];
+                try { await SendRtspAsync("POST", "/auth-setup", new Dictionary<string, string> { ["Content-Type"] = "application/octet-stream" }, body, ct).ConfigureAwait(false); }
+                catch (RtspStatusException ex) { _log.LogDebug(ex, "RAOP: auth-setup abgelehnt"); }
+            }
+
+            // 2) ANNOUNCE beschreibt Format und gegebenenfalls Verschlüsselung.
             var sdp = BuildSdp();
             var extraAnnounce = new Dictionary<string, string>
             {
                 ["Content-Type"] = "application/sdp",
             };
-            await SendRtspAsync("ANNOUNCE", $"rtsp://{_device.Host}/{_clientInstance}", extraAnnounce, sdp, ct).ConfigureAwait(false);
+            await SendRtspAsync("ANNOUNCE", $"rtsp://{_device.Host}/{_clientInstance}", extraAnnounce, Encoding.UTF8.GetBytes(sdp), ct).ConfigureAwait(false);
 
             // 3) SETUP — UDP-Transport aushandeln.
             var transport = $"RTP/AVP/UDP;unicast;interleaved=0-1;mode=record;" +
-                             $"control_port={_localControlPort};timing_port={_localTimingPort}";
+                            $"control_port={_localControlPort};timing_port={_localTimingPort}";
             var extraSetup = new Dictionary<string, string> { ["Transport"] = transport };
             var setupResp = await SendRtspAsync("SETUP", $"rtsp://{_device.Host}/{_clientInstance}", extraSetup, null, ct).ConfigureAwait(false);
             ParseSetupResponse(setupResp);
@@ -209,10 +233,9 @@ twIDAQAB
             {
                 throw new InvalidOperationException("RAOP-SETUP: server_port fehlt in der Antwort.");
             }
-            var ip = (await Dns.GetHostAddressesAsync(_device.Host, ct).ConfigureAwait(false))
-                .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)
-                ?? IPAddress.Parse(_device.Host);
+            var ip = ((IPEndPoint)_rtsp.Client.RemoteEndPoint!).Address.MapToIPv4();
             _audioEndpoint = new IPEndPoint(ip, _serverAudioPort);
+            if (_serverControlPort > 0) _controlEndpoint = new IPEndPoint(ip, _serverControlPort);
 
             // 4) RECORD — der Empfänger erwartet ab jetzt RTP.
             _sequence = (ushort)RandomNumberGenerator.GetInt32(0, 65535);
@@ -225,17 +248,10 @@ twIDAQAB
             };
             await SendRtspAsync("RECORD", $"rtsp://{_device.Host}/{_clientInstance}", extraRecord, null, ct).ConfigureAwait(false);
 
-            // 5) Initial-Volume auf den persistierten Wert setzen — Default -10 dB.
-            try
-            {
-                var initial = _device is { } ? 50 : 50; // wird gleich von außen mit echtem Wert überschrieben
-                await SetVolumeAsync(initial, ct).ConfigureAwait(false);
-            }
-            catch { /* nicht fatal */ }
+            await SetVolumeAsync(volumePercent, ct).ConfigureAwait(false);
 
             // Audio-Sender starten.
             _senderTask = Task.Run(() => SendLoopAsync(_cts.Token));
-            _timingTask = Task.Run(() => TimingLoopAsync(_cts.Token));
         }
 
         public async Task CloseAsync(CancellationToken ct)
@@ -257,37 +273,10 @@ twIDAQAB
             double db = clamped == 0 ? -144.0 : -30.0 + (clamped / 100.0) * 30.0;
             var body = "volume: " + db.ToString("0.000000", CultureInfo.InvariantCulture) + "\r\n";
             var extra = new Dictionary<string, string> { ["Content-Type"] = "text/parameters" };
-            await SendRtspAsync("SET_PARAMETER", $"rtsp://{_device.Host}/{_clientInstance}", extra, body, ct).ConfigureAwait(false);
+            await SendRtspAsync("SET_PARAMETER", $"rtsp://{_device.Host}/{_clientInstance}", extra, Encoding.UTF8.GetBytes(body), ct).ConfigureAwait(false);
         }
 
-        public void Enqueue(byte[] pcmStereo16, int sampleRate)
-        {
-            // Lineares Resampling 48 → 44.1 kHz, falls nötig. Verlustbehaftet aber einfach.
-            byte[] resampled = sampleRate == RaopSampleRate
-                ? pcmStereo16
-                : Resample(pcmStereo16, sampleRate, RaopSampleRate);
-            _audioQueue.Writer.TryWrite(resampled);
-        }
-
-        private static byte[] Resample(byte[] src, int srcRate, int dstRate)
-        {
-            // src ist interleaved-stereo-16bit. Linear-nearest: nicht antialiased, aber tut's für Wurf 1.
-            int srcFrames = src.Length / 4;
-            int dstFrames = (int)((long)srcFrames * dstRate / srcRate);
-            var dst = new byte[dstFrames * 4];
-            for (int i = 0; i < dstFrames; i++)
-            {
-                int sIdx = (int)((long)i * srcRate / dstRate);
-                if (sIdx >= srcFrames) sIdx = srcFrames - 1;
-                int srcOff = sIdx * 4;
-                int dstOff = i * 4;
-                dst[dstOff] = src[srcOff];
-                dst[dstOff + 1] = src[srcOff + 1];
-                dst[dstOff + 2] = src[srcOff + 2];
-                dst[dstOff + 3] = src[srcOff + 3];
-            }
-            return dst;
-        }
+        public void Enqueue(byte[] pcmStereo16, int sampleRate) => _audioQueue.Writer.TryWrite((pcmStereo16, sampleRate));
 
         private async Task SendLoopAsync(CancellationToken ct)
         {
@@ -296,15 +285,12 @@ twIDAQAB
                 var reader = _audioQueue.Reader;
                 while (!ct.IsCancellationRequested)
                 {
-                    var chunk = await reader.ReadAsync(ct).ConfigureAwait(false);
-                    AppendCarry(chunk);
-                    while (_carryLen >= BytesPerPacket)
-                    {
-                        SendOnePacket(_carry.AsSpan(0, BytesPerPacket));
-                        // restliche Bytes nach vorne schieben.
-                        Buffer.BlockCopy(_carry, BytesPerPacket, _carry, 0, _carryLen - BytesPerPacket);
-                        _carryLen -= BytesPerPacket;
-                    }
+                    var (pcm, sampleRate) = await reader.ReadAsync(ct).ConfigureAwait(false);
+                    byte[] data = [.. _carry, .. _resampler.Process(pcm, sampleRate, RaopSampleRate)];
+                    var offset = 0;
+                    for (; data.Length - offset >= BytesPerPacket; offset += BytesPerPacket)
+                        SendOnePacket(data.AsSpan(offset, BytesPerPacket));
+                    _carry = data[offset..];
                 }
             }
             catch (OperationCanceledException) { /* normal */ }
@@ -314,74 +300,59 @@ twIDAQAB
             }
         }
 
-        private void AppendCarry(byte[] chunk)
+        private void SendOnePacket(ReadOnlySpan<byte> pcm)
         {
-            if (_carryLen + chunk.Length > _carry.Length)
-            {
-                // Carry-Buffer dynamisch wachsen lassen — kommt vor wenn der Reader hinterherhinkt.
-                var bigger = new byte[Math.Max(_carry.Length * 2, _carryLen + chunk.Length)];
-                Buffer.BlockCopy(_carry, 0, bigger, 0, _carryLen);
-                Buffer.BlockCopy(chunk, 0, bigger, _carryLen, chunk.Length);
-                _carryLen += chunk.Length;
-                // _carry-Field ist readonly — wir können nicht ersetzen. Stattdessen direkt senden.
-                int offset = 0;
-                while (_carryLen - offset >= BytesPerPacket)
-                {
-                    SendOnePacket(bigger.AsSpan(offset, BytesPerPacket));
-                    offset += BytesPerPacket;
-                }
-                int remaining = _carryLen - offset;
-                Buffer.BlockCopy(bigger, offset, _carry, 0, remaining);
-                _carryLen = remaining;
-                return;
-            }
-            Buffer.BlockCopy(chunk, 0, _carry, _carryLen, chunk.Length);
-            _carryLen += chunk.Length;
-        }
+            if (_firstPacket || _framesSinceSync >= RaopSampleRate) SendSync();
 
-        private void SendOnePacket(ReadOnlySpan<byte> audio)
-        {
-            // RTP-Header: 12 Byte fest. Marker im ersten Paket — Empfänger nimmt's als Start-Signal.
-            Span<byte> packet = stackalloc byte[RtpHeaderLen + BytesPerPacket];
-            packet[0] = 0x80;
-            packet[1] = (byte)(_sequence == 0 ? (0x80 | RtpPayloadType) : RtpPayloadType);
-            BinaryPrimitives.WriteUInt16BigEndian(packet[2..4], _sequence);
-            BinaryPrimitives.WriteUInt32BigEndian(packet[4..8], _rtpTimestamp);
-            BinaryPrimitives.WriteUInt32BigEndian(packet[8..12], _ssrc);
-
-            // AES-CBC: nur volle 16-Byte-Blöcke verschlüsselt, Rest bleibt Klartext.
-            int encLen = (audio.Length / 16) * 16;
-            var encrypted = new byte[audio.Length];
-            audio.CopyTo(encrypted);
-            if (encLen > 0)
+            var payload = AlacFrame.Encode(pcm);
+            if (_encrypt)
             {
+                // Nur volle 16-Byte-Blöcke werden verschlüsselt, der Rest bleibt Klartext. Der IV beginnt je Paket neu.
                 using var aes = Aes.Create();
                 aes.Key = _aesKey;
-                aes.IV = _aesIv;
-                aes.Mode = CipherMode.CBC;
-                aes.Padding = PaddingMode.None;
-                using var enc = aes.CreateEncryptor();
-                enc.TransformBlock(encrypted, 0, encLen, encrypted, 0);
-            }
-            encrypted.AsSpan().CopyTo(packet[RtpHeaderLen..]);
-
-            try
-            {
-                _audioUdp!.Send(packet.ToArray(), packet.Length, _audioEndpoint!);
-            }
-            catch (Exception ex)
-            {
-                _log.LogDebug(ex, "RAOP: RTP-Send an {Host}:{Port} fehlgeschlagen", _device.Host, _serverAudioPort);
+                var full = payload.Length / 16 * 16;
+                aes.EncryptCbc(payload.AsSpan(0, full), _aesIv, PaddingMode.None).CopyTo(payload, 0);
             }
 
+            var packet = new byte[RtpHeaderLen + payload.Length];
+            packet[0] = 0x80;
+            packet[1] = (byte)(_firstPacket ? 0x80 | RtpPayloadType : RtpPayloadType);
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), _sequence);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(4), _rtpTimestamp);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(8), _ssrc);
+            payload.CopyTo(packet, RtpHeaderLen);
+            Send(_audioUdp!, packet, _audioEndpoint!);
+
+            _firstPacket = false;
             _sequence++;
-            _rtpTimestamp += (uint)FramesPerPacket;
+            _rtpTimestamp += FramesPerPacket;
+            _framesSinceSync += FramesPerPacket;
+        }
+
+        /// <summary>Ordnet dem laufenden RTP-Zeitstempel eine Uhrzeit zu. Ohne diese Angabe geben Empfänger keinen Ton aus.</summary>
+        private void SendSync()
+        {
+            _framesSinceSync = 0;
+            if (_controlEndpoint is null) return;
+            var packet = new byte[20];
+            packet[0] = (byte)(_firstPacket ? 0x90 : 0x80);
+            packet[1] = 0xd4;
+            packet[3] = 0x07;
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(4), unchecked(_rtpTimestamp - LatencyFrames));
+            BinaryPrimitives.WriteUInt64BigEndian(packet.AsSpan(8), NtpNow());
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(16), _rtpTimestamp);
+            Send(_controlUdp!, packet, _controlEndpoint);
+        }
+
+        private void Send(UdpClient udp, byte[] packet, IPEndPoint target)
+        {
+            try { udp.Send(packet, packet.Length, target); }
+            catch (SocketException ex) { _log.LogDebug(ex, "RAOP: Senden an {Target} fehlgeschlagen", target); }
         }
 
         private async Task TimingLoopAsync(CancellationToken ct)
         {
-            // Empfänger fragt per NTP-Style — wir antworten mit gültigem Timestamp.
-            // Sehr stark vereinfachte Implementation; Sync ist mit AirPlay-1 nicht streng nötig.
+            // Der Empfänger gleicht seine Uhr mit unserer ab, dieselbe Uhr steckt in den Sync-Paketen.
             try
             {
                 if (_timingUdp is null) return;
@@ -408,20 +379,16 @@ twIDAQAB
         private static ulong NtpNow()
         {
             // Unix-Epoche → NTP-Epoche (1900-01-01). 64-bit-Fixed-Point.
-            var now = DateTimeOffset.UtcNow;
-            var ntpSeconds = (ulong)now.ToUnixTimeSeconds() + 2208988800UL;
-            var frac = (ulong)((now.Millisecond / 1000.0) * uint.MaxValue);
-            return (ntpSeconds << 32) | (frac & 0xFFFFFFFFUL);
+            const long unixToNtp = 2208988800L;
+            var ticks = DateTime.UtcNow.Ticks - DateTime.UnixEpoch.Ticks;
+            var seconds = (ulong)(ticks / TimeSpan.TicksPerSecond + unixToNtp);
+            var fraction = ((ulong)(ticks % TimeSpan.TicksPerSecond) << 32) / TimeSpan.TicksPerSecond;
+            return seconds << 32 | fraction;
         }
 
         private string BuildSdp()
         {
-            // RFC-4566-SDP + a=fmtp:96 mit ALAC-Pseudo-Header. Wir senden zwar L16-Payload,
-            // aber Empfänger erwarten zumindest ein gültiges rtpmap-Statement.
-            // Vereinfacht: wir deklarieren rtpmap als L16/44100/2.
             var localIp = GetLocalIpFor(_device.Host);
-            var aesKeyEnc = RsaEncryptAesKey(_aesKey);
-            var aesIvB64 = Base64UrlNoPad(_aesIv);
             var sessionId = (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
 
             var sb = new StringBuilder();
@@ -431,10 +398,13 @@ twIDAQAB
             sb.Append($"c=IN IP4 {_device.Host}\r\n");
             sb.Append("t=0 0\r\n");
             sb.Append("m=audio 0 RTP/AVP 96\r\n");
-            sb.Append("a=rtpmap:96 L16/44100/2\r\n");
+            sb.Append("a=rtpmap:96 AppleLossless\r\n");
             sb.Append("a=fmtp:96 352 0 16 40 10 14 2 255 0 0 44100\r\n");
-            sb.Append($"a=rsaaeskey:{aesKeyEnc}\r\n");
-            sb.Append($"a=aesiv:{aesIvB64}\r\n");
+            if (_encrypt)
+            {
+                sb.Append($"a=rsaaeskey:{RsaEncryptAesKey(_aesKey)}\r\n");
+                sb.Append($"a=aesiv:{Base64NoPad(_aesIv)}\r\n");
+            }
             return sb.ToString();
         }
 
@@ -455,13 +425,26 @@ twIDAQAB
             using var rsa = RSA.Create();
             rsa.ImportFromPem(AirPortExpressPublicKeyPem.AsSpan());
             var encrypted = rsa.Encrypt(aesKey, RSAEncryptionPadding.OaepSHA1);
-            return Base64UrlNoPad(encrypted);
+            return Base64NoPad(encrypted);
         }
 
-        private static string Base64UrlNoPad(byte[] data)
-            => Convert.ToBase64String(data).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        private static string Base64NoPad(byte[] data) => Convert.ToBase64String(data).TrimEnd('=');
 
-        private async Task<string> SendRtspAsync(string method, string uri, IDictionary<string, string>? extraHeaders, string? body, CancellationToken ct)
+        private async Task<string> SendRtspAsync(string method, string uri, IDictionary<string, string>? extraHeaders, byte[]? body, CancellationToken ct)
+        {
+            // Lautstärke und Abbau können gleichzeitig kommen; Anfrage und Antwort gehören aber zusammen.
+            await _rtspLock.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(RequestTimeout);
+                try { return await ExchangeRtspAsync(method, uri, extraHeaders, body, timeout.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException($"Keine Antwort auf {method}."); }
+            }
+            finally { _rtspLock.Release(); }
+        }
+
+        private async Task<string> ExchangeRtspAsync(string method, string uri, IDictionary<string, string>? extraHeaders, byte[]? body, CancellationToken ct)
         {
             if (_rtspStream is null) throw new InvalidOperationException("RTSP stream is null");
             _cseq++;
@@ -474,12 +457,7 @@ twIDAQAB
             sb.Append("Active-Remote: ").Append(_activeRemote).Append("\r\n");
             if (!string.IsNullOrEmpty(_sessionCookie))
                 sb.Append("Session: ").Append(_sessionCookie).Append("\r\n");
-            byte[]? bodyBytes = null;
-            if (body is not null)
-            {
-                bodyBytes = Encoding.UTF8.GetBytes(body);
-                sb.Append("Content-Length: ").Append(bodyBytes.Length).Append("\r\n");
-            }
+            if (body is not null) sb.Append("Content-Length: ").Append(body.Length).Append("\r\n");
             if (extraHeaders is not null)
             {
                 foreach (var (k, v) in extraHeaders) sb.Append(k).Append(": ").Append(v).Append("\r\n");
@@ -488,8 +466,8 @@ twIDAQAB
 
             var headerBytes = Encoding.UTF8.GetBytes(sb.ToString());
             await _rtspStream.WriteAsync(headerBytes, ct).ConfigureAwait(false);
-            if (bodyBytes is not null)
-                await _rtspStream.WriteAsync(bodyBytes, ct).ConfigureAwait(false);
+            if (body is not null)
+                await _rtspStream.WriteAsync(body, ct).ConfigureAwait(false);
 
             _log.LogDebug("RAOP → {Method} {Uri} (CSeq {Cseq})", method, uri, _cseq);
 
@@ -500,7 +478,7 @@ twIDAQAB
             _log.LogDebug("RAOP ← {Status}", statusLine);
             if (!statusLine.Contains(" 200 "))
             {
-                throw new InvalidOperationException($"RTSP {method} an {_device.Host}: '{statusLine}'");
+                throw new RtspStatusException(statusLine.Length == 0 ? "Der Empfänger hat die Verbindung geschlossen." : $"{method}: {statusLine}");
             }
             // Session-Cookie aus jeder Antwort einsammeln.
             ExtractSession(response);
@@ -519,7 +497,8 @@ twIDAQAB
             {
                 int read = await _rtspStream.ReadAsync(buffer, ct).ConfigureAwait(false);
                 if (read <= 0) break;
-                sb.Append(Encoding.UTF8.GetString(buffer, 0, read));
+                // Latin1 bildet jedes Byte auf ein Zeichen ab, damit Content-Length auch bei binären Antworten stimmt.
+                sb.Append(Encoding.Latin1.GetString(buffer, 0, read));
                 var text = sb.ToString();
                 if (headerEnd < 0)
                 {
@@ -594,6 +573,7 @@ twIDAQAB
             _rtspStream?.Dispose();
             _rtsp?.Dispose();
             _cts.Dispose();
+            _rtspLock.Dispose();
         }
     }
 }

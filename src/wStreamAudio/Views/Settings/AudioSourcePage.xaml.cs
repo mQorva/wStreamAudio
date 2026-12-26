@@ -2,6 +2,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using wStreamAudio.Core.Abstractions;
 using wStreamAudio.Core.Models;
+using wStreamAudio.Infrastructure.Streaming;
+using wStreamAudio.Localization;
 
 namespace wStreamAudio.Views.Settings;
 
@@ -9,120 +11,88 @@ public sealed partial class AudioSourcePage : Page
 {
     private readonly ISettingsService _settings;
     private readonly IAudioEndpointCatalog _catalog;
+    private readonly StreamPipelineCoordinator _pipeline;
 
-    public AudioSourcePage(ISettingsService settings, IAudioEndpointCatalog catalog)
+    public AudioSourcePage(ISettingsService settings, IAudioEndpointCatalog catalog, StreamPipelineCoordinator pipeline)
     {
-        _settings = settings;
-        _catalog = catalog;
+        (_settings, _catalog, _pipeline) = (settings, catalog, pipeline);
         InitializeComponent();
         Refresh();
-    }
-
-    private void Refresh()
-    {
-        var active = _settings.Current.ActiveCaptureProfileId;
-        var items = _settings.Current.CaptureProfiles
-            .Select(p => new CaptureProfileListItem
-            {
-                Profile = p,
-                Name = p.Name,
-                ModeText = p.Mode == CaptureMode.EndpointLoopback ? "Endpoint-Loopback" : "Per-App-Capture",
-                IsActive = p.Id == active,
-            })
-            .ToList();
-        ProfilesList.ItemsSource = items;
-        if (active is not null)
+        // Quellen lassen sich auch im Tray wechseln, Geräte jederzeit an- und abstecken.
+        _pipeline.SourceChanged += OnChanged;
+        _catalog.EndpointsChanged += OnChanged;
+        Unloaded += (_, _) =>
         {
-            ProfilesList.SelectedItem = items.FirstOrDefault(i => i.Profile.Id == active);
-        }
-    }
-
-    private CaptureProfile? SelectedProfile()
-        => (ProfilesList.SelectedItem as CaptureProfileListItem)?.Profile;
-
-    private void ProfilesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        // Selection only — Bearbeiten erfolgt explizit über Button oder Doppelklick.
-    }
-
-    private async void AddProfile_Click(object sender, RoutedEventArgs e)
-    {
-        // Häufiger Fall ist Endpoint-Loopback mit System-Default. Im Editor lässt sich
-        // jederzeit auf Per-App-Capture umschalten — daher ein einziger "Neu"-Button.
-        var defaultEp = _catalog.GetDefaultRenderEndpoint();
-        var p = new CaptureProfile
-        {
-            Name = defaultEp?.DisplayName ?? "Default Speakers",
-            Mode = CaptureMode.EndpointLoopback,
-            FollowDefaultEndpoint = true,
-            EndpointId = defaultEp?.Id,
-            EndpointDisplayName = defaultEp?.DisplayName,
-            ProcessMode = ProcessLoopbackMode.Include
+            _pipeline.SourceChanged -= OnChanged;
+            _catalog.EndpointsChanged -= OnChanged;
         };
-        if (await EditAsync(p))
-        {
-            _settings.Current.CaptureProfiles.Add(p);
-            if (_settings.Current.ActiveCaptureProfileId is null)
-                _settings.Current.ActiveCaptureProfileId = p.Id;
-            _settings.NotifyChanged();
-            Refresh();
-            ProfilesList.SelectedItem = p;
-        }
     }
 
-    private async void EditProfile_Click(object sender, RoutedEventArgs e)
+    private void OnChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() => Refresh());
+
+    private CaptureProfile? Selected => (SourceList.SelectedItem as AudioSourceItem)?.Profile;
+
+    private void Refresh(CaptureProfile? select = null)
     {
-        if (SelectedProfile() is not { } p) return;
-        if (await EditAsync(p))
-        {
-            _settings.NotifyChanged();
-            Refresh();
-        }
+        var active = _settings.Current.ActiveCaptureProfile();
+        var devices = _catalog.EnumerateRenderEndpoints();
+        var standard = devices.FirstOrDefault(d => d.IsDefault)?.DisplayName ?? Strings.SrcUnavailable;
+        var items = _settings.Current.CaptureProfiles.Select(p => new AudioSourceItem(
+            p,
+            string.IsNullOrEmpty(p.Name) ? Strings.SrcDefaultName : p.Name,
+            p.FollowDefaultEndpoint ? Strings.SrcFollows(standard)
+                : devices.FirstOrDefault(d => d.Id == p.EndpointId)?.DisplayName ?? $"{p.EndpointDisplayName} ({Strings.SrcUnavailable})",
+            p == active)).ToList();
+        select ??= Selected;
+        SourceList.ItemsSource = items;
+        SourceList.SelectedItem = items.FirstOrDefault(i => i.Profile == select) ?? items.First(i => i.IsActive);
+        UpdateButtons();
     }
 
-    private async void ProfilesList_DoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
+    private void UpdateButtons()
     {
-        if (SelectedProfile() is not { } p) return;
-        if (await EditAsync(p))
-        {
-            _settings.NotifyChanged();
-            Refresh();
-        }
+        var item = SourceList.SelectedItem as AudioSourceItem;
+        EditButton.IsEnabled = item is not null;
+        UseButton.IsEnabled = item is { IsActive: false };
+        DeleteButton.IsEnabled = item is not null && _settings.Current.CaptureProfiles.Count > 1;
+    }
+
+    private void SourceList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateButtons();
+
+    private async void Use_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selected is { } p) await _pipeline.SelectSourceAsync(p.Id);
+    }
+
+    private async void Add_Click(object sender, RoutedEventArgs e)
+    {
+        var profile = new CaptureProfile { FollowDefaultEndpoint = false, EndpointId = _catalog.GetDefaultRenderEndpoint()?.Id };
+        if (!await EditAsync(profile)) return;
+        _settings.Current.CaptureProfiles.Add(profile);
+        _settings.NotifyChanged();
+        Refresh(profile);
+    }
+
+    private async void Edit_Click(object sender, RoutedEventArgs e) => await EditSelectedAsync();
+    private async void SourceList_DoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e) => await EditSelectedAsync();
+
+    private async Task EditSelectedAsync()
+    {
+        if (Selected is not { } profile || !await EditAsync(profile)) return;
+        _settings.NotifyChanged();
+        Refresh(profile);
+        await _pipeline.ApplySourceAsync();
     }
 
     private async Task<bool> EditAsync(CaptureProfile profile)
-    {
-        var dlg = new CaptureProfileEditDialog(profile, _catalog) { XamlRoot = XamlRoot };
-        var result = await dlg.ShowAsync();
-        return result == ContentDialogResult.Primary;
-    }
+        => await new CaptureProfileEditDialog(profile, _catalog) { XamlRoot = XamlRoot, RequestedTheme = ActualTheme }.ShowAsync() == ContentDialogResult.Primary;
 
-    private void DeleteProfile_Click(object sender, RoutedEventArgs e)
+    private async void Delete_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedProfile() is not { } p) return;
-        _settings.Current.CaptureProfiles.Remove(p);
-        if (_settings.Current.ActiveCaptureProfileId == p.Id)
-        {
-            _settings.Current.ActiveCaptureProfileId = _settings.Current.CaptureProfiles.FirstOrDefault()?.Id;
-        }
-        _settings.NotifyChanged();
-        Refresh();
-    }
-
-    private void SetDefault_Click(object sender, RoutedEventArgs e)
-    {
-        if (SelectedProfile() is not { } p) return;
-        _settings.Current.ActiveCaptureProfileId = p.Id;
-        _settings.NotifyChanged();
-        Refresh();
+        if (Selected is not { } profile) return;
+        _settings.Current.CaptureProfiles.Remove(profile);
+        await _pipeline.SelectSourceAsync(_settings.Current.ActiveCaptureProfile().Id);
     }
 }
 
-public sealed class CaptureProfileListItem
-{
-    public required CaptureProfile Profile { get; init; }
-    public required string Name { get; init; }
-    public required string ModeText { get; init; }
-    public bool IsActive { get; init; }
-    public string Marker => IsActive ? "★" : string.Empty;
-}
+public sealed record AudioSourceItem(CaptureProfile Profile, string Name, string Detail, bool IsActive);

@@ -1,51 +1,33 @@
 namespace wStreamAudio.Core.Models;
 
-/// <summary>
-/// Persistierte Settings eines bekannten LMS-Players. Identifikation primär per
-/// MAC-Adresse (in LMS stabil); Settings bleiben erhalten, auch wenn der Player
-/// gerade offline ist.
-/// </summary>
-public sealed class PersistedPlayer
+/// <summary>Gespeicherte Einstellungen eines LMS-Players, erkannt an seiner MAC-Adresse.</summary>
+public sealed class PersistedPlayer : IDeviceEntry
 {
     /// <summary>LMS-Player-ID (MAC, z.B. "00:04:20:11:22:33").</summary>
     public required string Id { get; set; }
 
-    /// <summary>Vom LMS gemeldeter Name beim letzten Discovery.</summary>
+    /// <summary>Vom LMS gemeldeter Name beim letzten Abruf.</summary>
     public string? LastSeenName { get; set; }
 
-    /// <summary>Optional vom Nutzer überschriebener Anzeigename.</summary>
     public string? CustomName { get; set; }
 
-    /// <summary>Legacy-Flag aus der früheren Systemlautstärke-Kopplung.</summary>
-    public bool AppControlsVolume { get; set; }
+    /// <summary>LMS-Lautstärke in Prozent.</summary>
+    public int TrimPercent { get; set; } = Defaults.PlayerVolume;
 
-    /// <summary>Direkte LMS-Lautstärke in Prozent. Name bleibt wegen Settings-Kompatibilität.</summary>
-    public int TrimPercent { get; set; } = Defaults.PlayerTrimDefault;
-
-    /// <summary>UTC-Zeitstempel des letzten Online-Sichtens (für UI-Anzeige).</summary>
     public DateTimeOffset? LastSeenUtc { get; set; }
 
-    /// <summary>Wenn true, ist der Player Mitglied der zuletzt aktiven Multiroom-Gruppe.</summary>
+    /// <summary>Der Stream läuft auf diesem Player mit.</summary>
     public bool InActiveSyncGroup { get; set; }
 
-    /// <summary>
-    /// Wird auf true gesetzt, wenn der Player auf demselben Rechner wie wStreamAudio läuft
-    /// (gleiche IP-Adresse). Solche Player sind eine Audio-Schleife — werden aus der UI
-    /// herausgefiltert. Wird bei jedem Snapshot-Merge aus der Live-IP aktualisiert.
-    /// </summary>
+    /// <summary>Player läuft auf demselben Rechner wie wStreamAudio. Das wäre eine Tonschleife, daher ausgeblendet.</summary>
     public bool IsLocalDevice { get; set; }
 
-    /// <summary>
-    /// Vom User ein-/ausschaltbar. Wenn false: Mini-Fenster blendet den Player komplett aus,
-    /// in den Einstellungen wird die Karte grau dargestellt und reagiert nicht auf Klicks.
-    /// Default true.
-    /// </summary>
     public bool IsEnabled { get; set; } = true;
 
-    /// <summary>
-    /// Reihenfolge der Karte im Hauptfenster (Drag&amp;Drop-Reorder). 0 = noch nicht durchnummeriert
-    /// (Migration alter Settings); beim ersten Rebuild der Liste wird 1, 2, 3, … vergeben.
-    /// Neue Geräte hängen sich ans Ende (max + 1). Verschwundene Geräte behalten ihren Slot.
-    /// </summary>
     public int SortOrder { get; set; }
+
+    DeviceKey IDeviceEntry.Key => new(DeviceKind.Lms, Id);
+    string IDeviceEntry.OriginalName => LastSeenName ?? Id;
+    bool IDeviceEntry.IsActive { get => InActiveSyncGroup; set => InActiveSyncGroup = value; }
+    int IDeviceEntry.Volume { get => TrimPercent; set => TrimPercent = value; }
 }

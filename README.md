@@ -30,7 +30,7 @@ sechs Stunden den signierten Update-Feed auf `www.mqorva.de` und lädt neue
 Versionen im Hintergrund. Unter **Allgemein** ist wählbar, ob beim Programmstart
 (Standard), zu einer festen Uhrzeit oder von Hand installiert wird. Solange
 ein Stream läuft, wartet die automatische Installation.
-Einstellungen und Logs unter `%LOCALwStreamAudioDATA%\wStreamAudio` bleiben erhalten.
+Einstellungen und Logs unter `%LOCALAPPDATA%\wStreamAudio` bleiben erhalten.
 
 > **Windows-Sicherheitshinweis:** Die derzeit veröffentlichten Setup-Dateien
 > sind noch nicht digital signiert. Windows kann deshalb eine
@@ -43,14 +43,14 @@ Einstellungen und Logs unter `%LOCALwStreamAudioDATA%\wStreamAudio` bleiben erha
   Beispiel Standardgerät, SPDIF oder HDMI
 - Downmix von Mono oder Mehrkanal auf internes Stereo-PCM mit 16 Bit
 - lokaler MP3-Live-Stream mit 128 kbit/s CBR unter `/stream.mp3`
-- LMS-Steuerung per JSON-RPC: Player laden, ein- und ausschalten, Lautstärke,
-  Synchronisationsgruppe, Wiedergabe, Pause und Stopp
+- LMS-Steuerung per JSON-RPC: Player laden, einschalten, Lautstärke,
+  Synchronisationsgruppe, Wiedergabe und Stopp
 - direkte DLNA/UPnP-Steuerung per SSDP, AVTransport und RenderingControl
 - experimentelle direkte AirPlay-1-Ausgabe per RAOP/RTSP/RTP
 - Mini-Fenster und Tray-Menü zur Steuerung von Stream und Wiedergabegeräten
 - Autostart, Start ins Tray und optionales Fortsetzen der letzten Wiedergabe
 - System-, helles und dunkles Farbschema
-- deutsche Oberfläche; eine englische Übersetzung ist teilweise vorhanden
+- Oberfläche in Deutsch und Englisch
 
 Innerhalb einer LMS/Squeezebox-Synchronisationsgruppe übernimmt LMS die
 zeitliche Synchronisierung. Direkt angesteuerte DLNA- und AirPlay-Geräte sind
@@ -58,33 +58,32 @@ nicht mit dieser Gruppe samplegenau synchronisiert.
 
 ## Bekannte Einschränkungen
 
-- Per-App-Capture ist in Datenmodell und Oberfläche vorbereitet, wird von der
-  Aufnahmeruntime aber noch nicht unterstützt. Verwendbar ist ausschließlich
-  Endpoint-Loopback.
-- Die im Capture-Profil wählbare Ziel-Samplerate wird vom Endpoint-Pfad noch
-  nicht angewendet. Aufgenommen wird im WASAPI-Mixformat.
+- Aufgenommen wird immer der gesamte Ton eines Wiedergabegeräts, nicht der einer
+  einzelnen App.
 - AirPlay 2 wird nicht unterstützt. HomePod und Apple TV sind deshalb keine
   verlässlich unterstützten Ziele.
 - Direkte DLNA- und AirPlay-Wiedergabe ist nicht mit einer LMS-Gruppe
   synchronisiert.
 - Der HTTP-Ausgabepfad stellt MP3 bereit, nicht WAV oder FLAC.
-- Teile der Oberfläche sind noch ausschließlich deutsch.
 
 Der ausführlichere, nach Implementierung und Verifikation getrennte Stand
 steht in [docs/PLAN.md](docs/PLAN.md).
 
 ## Bedienung
 
-- Linksklick auf das Tray-Icon öffnet das Mini-Fenster.
+- Doppelklick auf das Tray-Icon blendet das Mini-Fenster ein oder aus.
 - Rechtsklick öffnet das Kontextmenü.
 - Der zentrale Wiedergabeschalter startet oder beendet Aufnahme und Stream.
-- Auf der Streaming-Seite werden sichtbare und beim Start mitlaufende Geräte
-  ausgewählt.
+- Auf der Streaming-Seite bestimmt das Häkchen, welche Geräte verwendet
+  werden. Der Lautsprecher schaltet ein Gerät zu oder ab, auch bei laufendem
+  Stream.
+- Ein Wechsel der Audio-Quelle oder des Windows-Standardgeräts wirkt sofort auf
+  den laufenden Stream.
 - Einstellungen werden automatisch gespeichert.
 
 LMS muss im Netzwerk erreichbar sein. Host und Port werden in den
-Einstellungen eingetragen. Der Verbindungstest prüft die TCP-Erreichbarkeit
-und eine Anfrage an `/jsonrpc.js`.
+Einstellungen eingetragen. Der Verbindungstest fragt über `/jsonrpc.js` die
+LMS-Version ab.
 
 ## Voraussetzungen
 

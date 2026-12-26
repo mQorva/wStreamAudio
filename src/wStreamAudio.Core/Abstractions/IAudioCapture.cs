@@ -4,11 +4,12 @@ namespace wStreamAudio.Core.Abstractions;
 
 public interface IAudioCapture : IAsyncDisposable
 {
-    bool IsRunning { get; }
     int SampleRate { get; }
     int Channels { get; }
-    int BitsPerSample { get; }
+    /// <summary>Endpoint, der gerade aufgenommen wird. Null, wenn keine Aufnahme läuft.</summary>
+    string? EndpointId { get; }
 
+    /// <summary>Startet die Aufnahme; eine laufende wird vorher beendet.</summary>
     Task StartAsync(CaptureProfile profile, CancellationToken ct = default);
     Task StopAsync(CancellationToken ct = default);
 
@@ -16,11 +17,13 @@ public interface IAudioCapture : IAsyncDisposable
     event EventHandler<AudioFrameEventArgs>? Frame;
 
     /// <summary>
-    /// Liefert für UI-VU-Anzeige Spitzenpegel (0..1) je Kanal pro echtem Frame.
-    /// Wird gedrosselt auf ~30 Hz, damit der UI-Thread nicht überflutet wird.
-    /// Stille-Keepalive-Frames werden NICHT gemeldet — so sieht man, ob echtes Audio fließt.
+    /// Spitzenpegel (0..1) je Kanal für die Anzeige, gedrosselt auf ~30 Hz.
+    /// Selbst erzeugte Stille wird nicht gemeldet: So sieht man, ob echtes Audio fließt.
     /// </summary>
     event EventHandler<AudioLevelEventArgs>? LevelChanged;
+
+    /// <summary>Windows hat die Aufnahme abgebrochen, z.B. weil das Gerät entfernt wurde.</summary>
+    event EventHandler? Interrupted;
 }
 
 public sealed class AudioFrameEventArgs(byte[] buffer, int length) : EventArgs
@@ -39,6 +42,9 @@ public interface IAudioEndpointCatalog
 {
     IReadOnlyList<AudioEndpointInfo> EnumerateRenderEndpoints();
     AudioEndpointInfo? GetDefaultRenderEndpoint();
+
+    /// <summary>Standardgerät gewechselt oder ein Gerät kam hinzu bzw. fiel weg. Feuert auf einem Windows-Thread.</summary>
+    event EventHandler? EndpointsChanged;
 }
 
 public sealed record AudioEndpointInfo(string Id, string DisplayName, bool IsDefault);

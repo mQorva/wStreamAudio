@@ -5,6 +5,7 @@ using wStreamAudio.Core.Abstractions;
 using wStreamAudio.Core.Settings;
 using wStreamAudio.Core.Updates;
 using wStreamAudio.Infrastructure.Logging;
+using wStreamAudio.Infrastructure.Streaming;
 using wStreamAudio.Infrastructure.Updates;
 using wStreamAudio.Services;
 using wStreamAudio.Tray;
@@ -28,9 +29,6 @@ public sealed partial class App : Application
 
     public AppUpdater? Updater { get; private set; }
 
-    /// <summary>Wird von Picker-/Dialog-Code in den Settings-Pages benötigt, um an das Owner-HWND zu kommen.</summary>
-    public Window? CurrentSettingsWindow => _settingsWindow;
-
     /// <summary>
     /// Wendet das aktuelle Theme aus den Settings auf alle bekannten geöffneten Fenster an.
     /// Wird vom Theme-Setting-Handler aufgerufen, wenn der User Hell/Dunkel/System wechselt.
@@ -41,6 +39,7 @@ public sealed partial class App : Application
         var theme = _services.GetService<ISettingsService>()?.Current.General.Theme ?? AppTheme.System;
         ThemeService.ApplyTo(_settingsWindow, theme);
         ThemeService.ApplyTo(_popup, theme);
+        ThemeService.ApplyTo(_aboutWindow, theme);
     }
     private DispatcherQueue? _uiQueue;
     private bool _shuttingDown;
@@ -109,12 +108,7 @@ public sealed partial class App : Application
             // UI-Sprache global aktivieren (Strings reagiert auf Wechsel via Event).
             Localization.Strings.SetLanguage(model.General.LanguageCode);
 
-            // LMS-Client mit gespeicherter Konfiguration vorbereiten.
-            var lms = _services.GetRequiredService<ILmsClient>();
-            try { lms.Configure(model.Lms.Host, model.Lms.Port); }
-            catch (Exception ex) { AppLogger.Write(ex); }
-
-            // TaskbarIcon ist ein FrameworkElement und MUSS auf dem UI-Thread konstruiert werden.
+            // Tray-Fenster und App-Fenster brauchen den UI-Thread mit seiner Nachrichtenschleife.
             // Durch die vorherigen ConfigureAwait(false) sind wir aktuell auf einem Threadpool-Thread —
             // also zurück auf den UI-Dispatcher.
             _resumePending = model.General.ResumePlaybackOnStart && model.WasStreamingAtExit;
@@ -152,24 +146,15 @@ public sealed partial class App : Application
             await tcs.Task.ConfigureAwait(false);
 
             // Beim letzten Beenden lief der Stream und der User wünscht Resume → wieder anwerfen.
-            // WICHTIG: Auf dem UI-Thread starten, nicht via Task.Run. Sonst läuft die
-            // WASAPI/COM-Initialisierung im MTA, später eingehende Stop/Start-Aufrufe vom
-            // UI-Thread (STA) kollidieren am IMMDevice (E_NOINTERFACE auf IPropertyStore).
             if (_resumePending)
             {
                 // Ein Update beim Programmstart soll vor der Wiedergabe laufen, nicht mitten hinein.
                 if (model.General.UpdateMode == UpdateInstallMode.Start)
                     await Task.WhenAny(startupUpdate, Task.Delay(StartupUpdateWait)).ConfigureAwait(false);
                 AppLogger.WriteMessage("OnLaunched: resume — Stream war beim letzten Beenden aktiv");
-                _uiQueue!.TryEnqueue(() =>
-                {
-                    var pipeline = _services?.GetService<Services.StreamPipelineCoordinator>();
-                    if (pipeline is null || _shuttingDown) return;
-                    _resumePending = false;
-                    _ = pipeline.StartAsync().ContinueWith(
-                        t => { if (t.Exception is not null) AppLogger.Write(t.Exception); },
-                        TaskScheduler.Default);
-                });
+                if (_shuttingDown) return;
+                _resumePending = false;
+                if (_tray is not null) await _tray.StartStreamAsync().ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -293,9 +278,6 @@ public sealed partial class App : Application
             {
                 _popup ??= ActivatorUtilities.CreateInstance<QuickPopupWindow>(_services);
                 ApplyThemeToAllWindows();
-                // Sticky-Status aus den Settings auf das (evtl. bereits existierende) Popup ziehen,
-                // damit eine externe Änderung — z.B. Toggle in Allgemein — auch ankommt.
-                _popup.SyncStickyFromSettings();
                 _popup.ShowAtTray();
             }
             catch (Exception ex) { AppLogger.Write(ex); }
@@ -343,7 +325,7 @@ public sealed partial class App : Application
 
             if (_services is not null)
             {
-                var pipeline = _services.GetService<Services.StreamPipelineCoordinator>();
+                var pipeline = _services.GetService<StreamPipelineCoordinator>();
                 var settings = _services.GetService<ISettingsService>();
                 // Streaming-Zustand merken, BEVOR die Pipeline disposed wird (IsStreaming wird beim
                 // Stop auf false geflippt). Wird beim nächsten Start für "Wiedergabe fortsetzen" gelesen.

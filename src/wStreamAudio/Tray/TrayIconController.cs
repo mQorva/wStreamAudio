@@ -2,16 +2,15 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using wStreamAudio.Core.Abstractions;
-using wStreamAudio.Services;
+using wStreamAudio.Core.Models;
+using wStreamAudio.Infrastructure.Streaming;
+using wStreamAudio.Localization;
 
 namespace wStreamAudio.Tray;
 
 /// <summary>
-/// Natives Win32-Shell_NotifyIcon-Tray — gleiche Mechanik wie Magic-Voice, weil der WinUI-
-/// Hosted-Flyout über H.NotifyIcon zu viele Erstrender-Probleme hatte. Links-Doppelklick
-/// öffnet die Einstellungen, Rechtsklick zeigt das klassische Win32-Kontextmenü mit
-/// Stream-Toggle, Audio-Quelle/Brücken-Submenus, Mini-Fenster, Einstellungen, Über und
-/// Beenden.
+/// Tray-Symbol über Win32-Shell_NotifyIcon. Ein Doppelklick blendet das Mini-Fenster ein oder aus,
+/// ein Rechtsklick öffnet das Kontextmenü. Fehler beim Abspielen erscheinen als Windows-Benachrichtigung.
 /// </summary>
 public sealed class TrayIconController : IDisposable
 {
@@ -28,6 +27,8 @@ public sealed class TrayIconController : IDisposable
     private const uint NifMessage = 0x00000001;
     private const uint NifIcon = 0x00000002;
     private const uint NifTip = 0x00000004;
+    private const uint NifInfo = 0x00000010;
+    private const uint NiifWarning = 0x00000002;
     private const uint ImageIcon = 1;
     private const uint LrLoadFromFile = 0x00000010;
     private const uint LrDefaultSize = 0x00000040;
@@ -35,7 +36,6 @@ public sealed class TrayIconController : IDisposable
 
     private const int MfString = 0x00000000;
     private const int MfSeparator = 0x00000800;
-    private const int MfGrayed = 0x00000001;
     private const int MfPopup = 0x00000010;
     private const int MfChecked = 0x00000008;
     private const uint TpmRightButton = 0x0002;
@@ -80,7 +80,44 @@ public sealed class TrayIconController : IDisposable
         }
 
         AddOrUpdateIcon(NimAdd);
-        _pipeline.StreamingChanged += (_, _) => AddOrUpdateIcon(NimModify);
+        _pipeline.StreamingChanged += OnStateChanged;
+        Strings.LanguageChanged += OnLanguageChanged;
+    }
+
+    private void OnStateChanged(object? sender, bool streaming) => AddOrUpdateIcon(NimModify);
+    private void OnLanguageChanged(object? sender, EventArgs e) => AddOrUpdateIcon(NimModify);
+
+    private void Notify(string message)
+    {
+        var data = new NotifyIconData
+        {
+            cbSize = Marshal.SizeOf<NotifyIconData>(),
+            hWnd = _hwnd,
+            uID = TrayId,
+            uFlags = NifInfo,
+            szInfoTitle = _profile.AppName,
+            szInfo = message.Length > 255 ? message[..255] : message,
+            dwInfoFlags = NiifWarning
+        };
+        Shell_NotifyIcon(NimModify, ref data);
+    }
+
+    /// <summary>Startet den Stream und meldet, was nicht geklappt hat, auch wenn kein Fenster offen ist.</summary>
+    public async Task StartStreamAsync()
+    {
+        try
+        {
+            await _pipeline.StartAsync().ConfigureAwait(false);
+            var settings = _settings.Current;
+            var failed = Enum.GetValues<DeviceKind>().SelectMany(settings.Devices)
+                .Where(d => _pipeline.FailureOf(d.Key) is not null).Select(d => d.DisplayName).ToList();
+            if (failed.Count > 0) Notify(Strings.DevicesFailed(string.Join(", ", failed)));
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Stream konnte nicht gestartet werden");
+            Notify(Strings.PlaybackFailed(ex.Message));
+        }
     }
 
     private void AddOrUpdateIcon(uint message)
@@ -95,8 +132,8 @@ public sealed class TrayIconController : IDisposable
             uCallbackMessage = TrayCallbackMessage,
             hIcon = newIcon,
             szTip = TrimTooltip(_pipeline.IsStreaming
-                ? $"{_profile.AppName} — Stream aktiv"
-                : $"{_profile.AppName} — bereit"),
+                ? $"{_profile.AppName} — {Strings.TrayActive}"
+                : $"{_profile.AppName} — {Strings.TrayReady}"),
         };
 
         if (!Shell_NotifyIcon(message, ref data))
@@ -115,17 +152,12 @@ public sealed class TrayIconController : IDisposable
     {
         if (msg == TrayCallbackMessage)
         {
-            // Klassisches Magic-Voice-Pattern: lParam ist die Maus-Message direkt.
+            // lParam ist die Maus-Message direkt.
             var mouseMessage = lParam.ToInt32();
             if (mouseMessage == WmLButtonDblClk)
             {
                 // Doppelklick ins Tray: Mini-Fenster ein-/ausblenden (Toggle).
-                var app = App.Instance;
-                if (app is not null)
-                {
-                    if (app.IsQuickPopupVisible) app.HideQuickPopup();
-                    else _ = app.ShowQuickPopupAsync();
-                }
+                HandleCommand(CmdMiniFenster);
                 return IntPtr.Zero;
             }
             if (mouseMessage == WmRButtonUp)
@@ -159,36 +191,33 @@ public sealed class TrayIconController : IDisposable
 
         var menu = CreatePopupMenu();
         AppendMenu(menu, MfString, CmdStreamToggle,
-            _pipeline.IsStreaming ? "anhalten" : "abspielen");
+            _pipeline.IsStreaming ? Strings.Pause : Strings.Play);
 
         AppendMenu(menu, MfSeparator, 0, string.Empty);
 
         // Audio-Quelle als Submenu — aktive Quelle mit Häkchen.
         var profileMenu = CreatePopupMenu();
         var settings = _settings.Current;
+        settings.ActiveCaptureProfile();
         for (int i = 0; i < settings.CaptureProfiles.Count; i++)
         {
             var cmd = CmdProfileBase + i;
             _profileCommandIds.Add(cmd);
             var p = settings.CaptureProfiles[i];
             var flags = MfString | (p.Id == settings.ActiveCaptureProfileId ? MfChecked : 0);
-            AppendMenu(profileMenu, flags, cmd, p.Name);
+            AppendMenu(profileMenu, flags, cmd, string.IsNullOrEmpty(p.Name) ? Strings.SrcDefaultName : p.Name);
         }
-        if (settings.CaptureProfiles.Count == 0)
-        {
-            AppendMenu(profileMenu, MfString | MfGrayed, 0, "(keine Quellen)");
-        }
-        AppendMenu(menu, MfPopup, profileMenu.ToInt32(), "Audio-Quelle");
+        AppendMenu(menu, MfPopup, profileMenu.ToInt32(), Strings.NavAudio);
 
         AppendMenu(menu, MfSeparator, 0, string.Empty);
 
         var miniChecked = App.Instance?.IsQuickPopupVisible == true ? MfChecked : 0;
-        AppendMenu(menu, MfString | miniChecked, CmdMiniFenster, "Mini-Fenster");
-        AppendMenu(menu, MfString, CmdSettings, "Einstellungen…");
-        AppendMenu(menu, MfString, CmdAbout, "Über…");
+        AppendMenu(menu, MfString | miniChecked, CmdMiniFenster, Strings.TrayMini);
+        AppendMenu(menu, MfString, CmdSettings, Strings.Settings + " …");
+        AppendMenu(menu, MfString, CmdAbout, Strings.NavAbout + " …");
 
         AppendMenu(menu, MfSeparator, 0, string.Empty);
-        AppendMenu(menu, MfString, CmdExit, $"{_profile.AppName} beenden");
+        AppendMenu(menu, MfString, CmdExit, Strings.TrayExit(_profile.AppName));
 
         GetCursorPos(out var point);
         SetForegroundWindow(_hwnd);
@@ -230,8 +259,7 @@ public sealed class TrayIconController : IDisposable
                         var settings = _settings.Current;
                         if (idx >= 0 && idx < settings.CaptureProfiles.Count)
                         {
-                            settings.ActiveCaptureProfileId = settings.CaptureProfiles[idx].Id;
-                            _settings.NotifyChanged();
+                            _ = _pipeline.SelectSourceAsync(settings.CaptureProfiles[idx].Id);
                         }
                     }
                     break;
@@ -246,7 +274,7 @@ public sealed class TrayIconController : IDisposable
     private async Task ToggleStreamAsync()
     {
         if (_pipeline.IsStreaming) await _pipeline.StopAsync().ConfigureAwait(false);
-        else await _pipeline.StartAsync().ConfigureAwait(false);
+        else await StartStreamAsync().ConfigureAwait(false);
     }
 
     private static IntPtr LoadIconForState(bool streaming, out bool ownsIcon)
@@ -255,7 +283,6 @@ public sealed class TrayIconController : IDisposable
         var path = Path.Combine(AppContext.BaseDirectory, "Assets", fileName);
         if (File.Exists(path))
         {
-            // Magic-Voice-Pattern: 0,0,LR_LOADFROMFILE|LR_DEFAULTSIZE — Shell pickt selbst die passende Größe.
             var icon = LoadImage(IntPtr.Zero, path, ImageIcon, 0, 0, LrLoadFromFile | LrDefaultSize);
             if (icon != IntPtr.Zero) { ownsIcon = true; return icon; }
         }
@@ -301,6 +328,8 @@ public sealed class TrayIconController : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _pipeline.StreamingChanged -= OnStateChanged;
+        Strings.LanguageChanged -= OnLanguageChanged;
         var data = new NotifyIconData
         {
             cbSize = Marshal.SizeOf<NotifyIconData>(),

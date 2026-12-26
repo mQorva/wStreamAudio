@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using wStreamAudio.Core.Abstractions;
 
@@ -15,9 +16,8 @@ public sealed class NetshFirewallService : IFirewallService
 
     public async Task EnsureInboundRuleAsync(string ruleName, int port, CancellationToken ct = default)
     {
-        // Erst prüfen, ob die Regel schon existiert — netsh show ist read-only und braucht
-        // keinen UAC-Prompt. Wenn sie da ist, kein Add nötig (kein lästiger Dialog).
-        if (await DoesRuleExistAsync(ruleName, ct).ConfigureAwait(false)) return;
+        // Lesen braucht keine Administratorrechte. Nur wenn für diesen Port noch keine Regel existiert, fragt Windows nach.
+        if (await IsPortAllowedAsync(ruleName, port, ct).ConfigureAwait(false)) return;
 
         // Programmbasierte Regel auf die Exe — robuster als rein port-basiert, weil Windows
         // dann auch den App-Firewall-Popup beim ersten Listen unterdrückt. Plus zusätzlich
@@ -30,13 +30,7 @@ public sealed class NetshFirewallService : IFirewallService
         RunNetshElevated(args, ct);
     }
 
-    public Task RemoveRuleAsync(string ruleName, CancellationToken ct = default)
-    {
-        RunNetshElevated($"advfirewall firewall delete rule name=\"{ruleName}\"", ct);
-        return Task.CompletedTask;
-    }
-
-    private static async Task<bool> DoesRuleExistAsync(string ruleName, CancellationToken ct)
+    private static async Task<bool> IsPortAllowedAsync(string ruleName, int port, CancellationToken ct)
     {
         try
         {
@@ -49,14 +43,19 @@ public sealed class NetshFirewallService : IFirewallService
             };
             using var p = Process.Start(psi);
             if (p is null) return false;
+            var output = await p.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
             await p.WaitForExitAsync(ct).ConfigureAwait(false);
-            return p.ExitCode == 0;
+            return p.ExitCode == 0 && ListsPort(output, port);
         }
         catch
         {
             return false;
         }
     }
+
+    /// <summary>Die Feldnamen sind übersetzt, daher zählt nur der Wert hinter dem Doppelpunkt.</summary>
+    internal static bool ListsPort(string netshOutput, int port)
+        => Regex.IsMatch(netshOutput, $@"^[^:\r\n]+:\s+(?:\d+,)*{port}(?:,\d+)*\s*$", RegexOptions.Multiline);
 
     private void RunNetshElevated(string args, CancellationToken ct)
     {

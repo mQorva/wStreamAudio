@@ -1,8 +1,8 @@
 using System.Diagnostics;
-using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using wStreamAudio.Core.Abstractions;
+using wStreamAudio.Services;
 
 namespace wStreamAudio.Views.Settings;
 
@@ -19,20 +19,9 @@ public sealed partial class AboutPage : Page
 
     private void Load()
     {
-        var asm = Assembly.GetExecutingAssembly();
-        var version = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-                      ?? asm.GetName().Version?.ToString()
-                      ?? "0.0.0";
-        VersionText.Text = $"{_profile.AppName} {version}";
-        // Copyright als Description der Version-Card — keine separate „Autor"-Card mehr,
-        // weil CopyrightText den Namen bereits enthält und die Doppelung optisch unschön war.
+        VersionText.Text = AppInfo.Version;
         VersionCard.Description = _profile.CopyrightText;
-        DataPathText.Text = "Settings: " + Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            _profile.DataFolderName, "settings.json");
-        LogsPathText.Text = "Logs: " + Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            _profile.DataFolderName, "logs");
+        DataPathText.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), _profile.DataFolderName);
     }
 
     private void OpenLicense_Click(object sender, RoutedEventArgs e)

@@ -1,5 +1,4 @@
 using System.IO;
-using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -18,10 +17,15 @@ namespace wStreamAudio.Views;
 public sealed partial class SettingsWindow : Window
 {
     // Defaults: angenehm groß, aber passt auch noch auf 1366x768.
-    private const int DefaultWidth = 1200;
-    private const int DefaultHeight = 820;
-    private const int MinWidth = 720;
-    private const int MinHeight = 520;
+    private const int LogicalDefaultWidth = 1000;
+    private const int LogicalDefaultHeight = 760;
+    private int DefaultWidth => (int)(LogicalDefaultWidth * AppInfo.ScaleOf(this));
+    private int DefaultHeight => (int)(LogicalDefaultHeight * AppInfo.ScaleOf(this));
+    // Darunter passen Gerätename und Regler nicht mehr nebeneinander.
+    private const int LogicalMinWidth = 860;
+    private const int LogicalMinHeight = 520;
+    private int MinWidth => (int)(LogicalMinWidth * AppInfo.ScaleOf(this));
+    private int MinHeight => (int)(LogicalMinHeight * AppInfo.ScaleOf(this));
 
     private readonly IServiceProvider _services;
     private readonly ISettingsService _settings;
@@ -55,7 +59,7 @@ public sealed partial class SettingsWindow : Window
         }
         catch (Exception ex) { AppLogger.Write(ex); }
 
-        // Title-Bar-Icon setzen (analog Magic-Voice).
+        // Title-Bar-Icon setzen.
         try
         {
             var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "App.ico");
@@ -97,26 +101,12 @@ public sealed partial class SettingsWindow : Window
         catch { /* TitleBar evtl. noch nicht geladen — beim nächsten SizeChanged kommen wir wieder rein. */ }
     }
 
-    /// <summary>Titel des Hauptfensters: "wStreamAudio {Version}" — kein Sub-Suffix wie „— Einstellungen",
-    /// die aktive Sektion zeigt schon der große Header im Inhalt.</summary>
-    private static string BuildWindowTitle()
-    {
-        var asm = Assembly.GetExecutingAssembly();
-        var ver = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-                  ?? asm.GetName().Version?.ToString()
-                  ?? "";
-        // Plus-Suffix einer SemVer-Build-Metadata abschneiden — im Titel reicht „1.2.3".
-        var plus = ver.IndexOf('+');
-        if (plus > 0) ver = ver[..plus];
-        return string.IsNullOrEmpty(ver) ? "wStreamAudio" : $"wStreamAudio {ver}";
-    }
-
     private void OnLanguageChanged(object? sender, EventArgs e) =>
         DispatcherQueue.TryEnqueue(() => { ApplyTexts(); RefreshActivePageHeader(); });
 
     private void ApplyTexts()
     {
-        var title = BuildWindowTitle();
+        var title = $"wStreamAudio {AppInfo.Version}";
         Title = title;
         TitleBarText.Text = title;
         NavGeneral.Content = Strings.NavGeneral;
@@ -272,7 +262,7 @@ public sealed partial class SettingsWindow : Window
         placement.Height = size.Height;
     }
 
-    // ===== Monitor-Clamping (Magic-Voice-Pattern) =====
+    // ===== Monitor-Clamping =====
 
     private static RectInt32 CenteredRectWithin(RectInt32 workArea, int width, int height)
     {

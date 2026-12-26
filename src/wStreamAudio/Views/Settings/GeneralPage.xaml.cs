@@ -66,12 +66,10 @@ public sealed partial class GeneralPage : Page
         AutoActivateToggle.OnContent = Strings.On;
         AutoActivateToggle.OffContent = Strings.Off;
         ThemeCard.Header = Strings.GenThemeHeader;
-        ThemeCard.Description = Strings.GenThemeDesc;
         ThemeSystemItem.Content = Strings.GenThemeSystem;
         ThemeLightItem.Content = Strings.GenThemeLight;
         ThemeDarkItem.Content = Strings.GenThemeDark;
         LanguageCard.Header = Strings.GenLanguageHeader;
-        LanguageCard.Description = Strings.GenLanguageDesc;
         LangDeItem.Content = Strings.GenLanguageDe;
         LangEnItem.Content = Strings.GenLanguageEn;
         UpdateTitle.Text = Strings.UpdTitle;

@@ -16,6 +16,10 @@
     <EmbeddedResource Include="Updates\release-public-key.pem" LogicalName="Updates.release-public-key.pem" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="wStreamAudio.Infrastructure.Tests" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

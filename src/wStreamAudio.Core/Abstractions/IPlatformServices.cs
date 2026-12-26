@@ -1,18 +1,10 @@
 namespace wStreamAudio.Core.Abstractions;
 
-public interface IVolumeService
+/// <summary>Stummschaltung des Windows-Standardgeräts. Sie wird auf die LMS-Player gespiegelt.</summary>
+public interface ISystemMute
 {
-    /// <summary>Aktuelle System-Lautstärke des Capture-Endpoints in 0–100.</summary>
-    int SystemVolumePercent { get; }
-
-    /// <summary>Stellt die direkte LMS-Lautstärke für einen Player ein. Bei Windows-Mute wird 0 gesendet.</summary>
-    Task SetTrimAsync(string playerId, int volumePercent, CancellationToken ct = default);
-
-    /// <summary>Legacy-Schalter für gespeicherte Settings; die UI steuert Player-Lautstärke direkt.</summary>
-    Task SetAppControlAsync(string playerId, bool enabled, CancellationToken ct = default);
-
-    /// <summary>Wendet Windows-Mute bzw. gespeicherte direkte Lautstärken auf aktive Player an.</summary>
-    Task ApplyAllAsync(CancellationToken ct = default);
+    bool IsMuted { get; }
+    event EventHandler? Changed;
 }
 
 public interface IAutostartService
@@ -37,5 +29,4 @@ public interface ISingleInstance : IDisposable
 public interface IFirewallService
 {
     Task EnsureInboundRuleAsync(string ruleName, int port, CancellationToken ct = default);
-    Task RemoveRuleAsync(string ruleName, CancellationToken ct = default);
 }

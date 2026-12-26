@@ -87,8 +87,7 @@
                 </Grid.RowDefinitions>
                 <TextBlock Grid.Row="0"
                            x:Name="HeaderText"
-                           Style="{ThemeResource TitleTextBlockStyle}"
-                           Text="Einstellungen" />
+                           Style="{ThemeResource TitleTextBlockStyle}" />
                 <Frame Grid.Row="1" x:Name="ContentFrame" Background="Transparent" />
             </Grid>
         </muxc:NavigationView>

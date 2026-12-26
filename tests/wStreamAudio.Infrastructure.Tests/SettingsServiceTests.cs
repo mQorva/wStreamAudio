@@ -44,7 +44,6 @@ public class SettingsServiceTests
             {
                 Id = "aa:bb:cc:dd:ee:ff",
                 CustomName = "Küche",
-                AppControlsVolume = true,
                 TrimPercent = 75
             });
             await sut.SaveAsync();
@@ -54,7 +53,6 @@ public class SettingsServiceTests
             Assert.Single(loaded.Players);
             Assert.Equal("Küche", loaded.Players[0].CustomName);
             Assert.Equal(75, loaded.Players[0].TrimPercent);
-            Assert.True(loaded.Players[0].AppControlsVolume);
         }
         finally
         {
